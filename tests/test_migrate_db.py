@@ -21,6 +21,9 @@ def test_migrate_schema_adds_missing_json_configuration_columns():
 
         assert migrate_schema(engine) is True
 
+        for table_name in ("perfiles_participacion", "participacion_perfil", "perfil_plantilla_formato"):
+            assert inspect(engine).has_table(table_name)
+
         assert "nombre" in {column["name"] for column in inspect(engine).get_columns("usuarios")}
 
         for table_name in ("configuracion_campos", "configuracion_evidencias"):
