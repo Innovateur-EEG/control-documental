@@ -90,6 +90,8 @@ def test_migration_adds_missing_column_and_is_idempotent():
     )
     try:
         with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE participaciones (id INTEGER PRIMARY KEY)"))
+            connection.execute(text("CREATE TABLE plantillas_formato (id INTEGER PRIMARY KEY)"))
             connection.execute(
                 text(
                     "CREATE TABLE configuracion_campos "

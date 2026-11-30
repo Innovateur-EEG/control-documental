@@ -9,7 +9,13 @@ import sys
 from sqlalchemy import inspect, text
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.models.database import get_engine
+from app.models.database import (
+    Base,
+    PerfilParticipacion,
+    get_engine,
+    participacion_perfil,
+    perfil_plantilla_formato,
+)
 
 
 def migrate_schema(engine) -> bool:
@@ -22,7 +28,30 @@ def migrate_schema(engine) -> bool:
             "Run 'mise run db-init' first, or use 'mise run db-setup'."
         )
 
+    required_profile_tables = ("participaciones", "plantillas_formato")
+    missing_profile_tables = [
+        table_name for table_name in required_profile_tables
+        if not inspector.has_table(table_name)
+    ]
+    if missing_profile_tables:
+        raise RuntimeError(
+            "Cannot create participation profiles. Missing required tables: "
+            + ", ".join(missing_profile_tables)
+            + ". Run 'mise run db-init' first."
+        )
+
     changed = False
+    profile_tables = [
+        PerfilParticipacion.__table__,
+        participacion_perfil,
+        perfil_plantilla_formato,
+    ]
+    existing_profile_tables = {
+        table.name for table in profile_tables if inspect(engine).has_table(table.name)
+    }
+    Base.metadata.create_all(bind=engine, tables=profile_tables)
+    changed = len(existing_profile_tables) != len(profile_tables)
+
     with engine.begin() as connection:
         if inspector.has_table("usuarios"):
             user_columns = {column["name"] for column in inspect(connection).get_columns("usuarios")}

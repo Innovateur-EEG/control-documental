@@ -6,11 +6,12 @@ import streamlit as st
 import pandas as pd
 from docxtpl import DocxTemplate
 from sqlalchemy.orm.attributes import flag_modified
-from app.models.database import Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
+from app.models.database import Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, PerfilParticipacion, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
 from app.utils.gestor import EDIT_PERMISSION, READ_ONLY_PERMISSION, descendant_participation_ids, effective_permission
 from app.utils.documentos import procesar_plantillas_a_pdf, fusionar_pdfs, obtener_ruta_paquete_generado, limpiar_metadatos_reinicio_paquete
 from app.utils.dynamic_fields import checkbox_value, dependent_options, field_config, field_is_visible, merge_capture_values, number_widget_options, text_widget_options, validate_submitted_value
 from app.utils.evidencias import upload_then_persist
+from app.utils.perfiles import aggregate_templates, filter_fields_by_sections, profile_sections
 from app.utils.entity_types import normalize_person_type, scope_applies
 
 def limpiar_nombre_archivo(nombre: str) -> str:
@@ -97,13 +98,19 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
             else:
                 c_head2.success("✏️ Edición Completa")
 
+            perfiles_actuales = list(part.perfiles or [])
+            secciones_perfil_actuales = profile_sections(perfiles_actuales)
+
             # --- Gate the signing-package workflow on persisted required capture fields. ---
             datos_guardados_gate = part.persona.datos_json or {}
-            campos_gate = [
-                campo for campo in db.query(ConfiguracionCampos).all()
-                if scope_applies(campo.tipo_persona, part.persona.tipo)
-                and (not campo.roles_aplica or part.rol in campo.roles_aplica)
-            ]
+            campos_gate = filter_fields_by_sections(
+                [
+                    campo for campo in db.query(ConfiguracionCampos).all()
+                    if scope_applies(campo.tipo_persona, part.persona.tipo)
+                    and (not campo.roles_aplica or part.rol in campo.roles_aplica)
+                ],
+                secciones_perfil_actuales,
+            )
             campos_requeridos_pendientes = []
             for campo_gate in campos_gate:
                 config_gate = field_config(getattr(campo_gate, "configuracion_json", None))
@@ -145,23 +152,25 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                 if vacio_gate:
                     campos_requeridos_pendientes.append(campo_gate.nombre_mostrar)
 
-            if campos_requeridos_pendientes:
+            if campos_requeridos_pendientes or not perfiles_actuales:
                 cantidad_pendientes = len(campos_requeridos_pendientes)
-                mensaje_bloqueo = (
-                    "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
-                )
-                if cantidad_pendientes > 3:
-                    mensaje_bloqueo += (
-                        f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
-                    )
+                if not perfiles_actuales:
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta asignar al menos un perfil. "
                 else:
-                    lista_pendientes = "\n".join(
-                        f"- {nombre}" for nombre in campos_requeridos_pendientes
-                    )
-                    mensaje_bloqueo += (
-                        "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
-                        + lista_pendientes
-                    )
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
+                if perfiles_actuales:
+                    if cantidad_pendientes > 3:
+                        mensaje_bloqueo += (
+                            f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
+                        )
+                    else:
+                        lista_pendientes = "\n".join(
+                            f"- {nombre}" for nombre in campos_requeridos_pendientes
+                        )
+                        mensaje_bloqueo += (
+                            "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
+                            + lista_pendientes
+                        )
                 st.info(mensaje_bloqueo)
                 subtab_form, subtab_evid = st.tabs(["📝 Formulario de Captura", "📎 Documentos Adjuntos"])
                 subtab_paquete = None
@@ -174,12 +183,38 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
             # TAB 1: FORMULARIO DINÁMICO
             # ==========================================
             with subtab_form:
+                perfiles_disponibles = db.query(PerfilParticipacion).order_by(PerfilParticipacion.nombre).all()
+                perfiles_map = {perfil.id: perfil.nombre for perfil in perfiles_disponibles}
+                perfiles_seleccionados_ids = st.multiselect(
+                    "Perfiles de esta participación",
+                    options=list(perfiles_map),
+                    default=[perfil.id for perfil in perfiles_actuales],
+                    format_func=lambda value: perfiles_map[value],
+                    disabled=es_solo_lectura,
+                    key=f"participation_profiles_{part.id}",
+                    help="Los documentos y secciones visibles se agregan desde todos los perfiles seleccionados.",
+                )
+                if not perfiles_disponibles:
+                    st.warning("No hay perfiles configurados. Un SuperAdmin debe crear perfiles antes de guardar esta participación.")
+                elif not perfiles_seleccionados_ids:
+                    st.warning("Asigne al menos un perfil para poder guardar esta participación.")
+                elif not es_solo_lectura and st.button(
+                    "Guardar perfiles", key=f"save_profiles_{part.id}"
+                ):
+                    part.perfiles = [perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]
+                    db.commit()
+                    st.success("Perfiles actualizados.")
+                    st.rerun()
+
                 if es_solo_lectura:
                     st.info("ℹ️ Modo Consulta: Los formularios están bloqueados.")
                     
                 datos_actuales = part.persona.datos_json or {}
                 todos_campos = db.query(ConfiguracionCampos).all()
-                campos_aplicables = [c for c in todos_campos if scope_applies(c.tipo_persona, part.persona.tipo) and (not c.roles_aplica or part.rol in c.roles_aplica)]
+                campos_aplicables = filter_fields_by_sections(
+                    [c for c in todos_campos if scope_applies(c.tipo_persona, part.persona.tipo) and (not c.roles_aplica or part.rol in c.roles_aplica)],
+                    profile_sections([perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]),
+                )
                 
                 if campos_aplicables:
                     # Configuration is metadata-driven. Conditional fields need reruns, so widgets
@@ -330,7 +365,11 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                 st.warning(f"Tipo de campo no compatible: '{tipo}' ({c.nombre_mostrar}).")
                                 nuevos_datos[c.llave_jinja] = val_previo
 
-                    submit_btn = st.button("Validar y Guardar Datos", key=f"save_datos_{part.id}", disabled=es_solo_lectura)
+                    submit_btn = st.button(
+                        "Validar y Guardar Datos",
+                        key=f"save_datos_{part.id}",
+                        disabled=es_solo_lectura or not perfiles_seleccionados_ids,
+                    )
                     if submit_btn and not es_solo_lectura:
                         errores = []
                         for c in campos_ordenados:
@@ -372,6 +411,7 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                 for k, v in nuevos_datos.items()
                             }
                             datos_guardados = merge_capture_values(datos_actuales, valores_a_guardar)
+                            part.perfiles = [perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]
                             part.persona.datos_json = datos_guardados
                             flag_modified(part.persona, "datos_json")
                             db.commit()
@@ -507,7 +547,8 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                         categoria_documento="Paquete",
                         tipo_documento="Paquete Unificado",
                     ).first()
-                    plantillas_aplicables = [tpl for tpl in db.query(PlantillaFormato).all() if tpl.roles_aplica and part.rol in tpl.roles_aplica]
+                    plantillas_legacy = [tpl for tpl in db.query(PlantillaFormato).all() if tpl.roles_aplica and part.rol in tpl.roles_aplica]
+                    plantillas_aplicables = aggregate_templates(plantillas_legacy, part.perfiles)
 
                     if doc_exp: st.info(f"Estatus: **{doc_exp.estatus}**")
                     else: st.warning("Estatus: **No generado**")

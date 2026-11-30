@@ -8,6 +8,8 @@ def test_migrate_schema_adds_missing_json_configuration_columns():
     engine = create_engine("sqlite://")
     try:
         with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE participaciones (id INTEGER PRIMARY KEY)"))
+            connection.execute(text("CREATE TABLE plantillas_formato (id INTEGER PRIMARY KEY)"))
             connection.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, email VARCHAR)"))
             connection.execute(text(
                 "CREATE TABLE configuracion_campos "
@@ -20,6 +22,9 @@ def test_migrate_schema_adds_missing_json_configuration_columns():
             ))
 
         assert migrate_schema(engine) is True
+
+        for table_name in ("perfiles_participacion", "participacion_perfil", "perfil_plantilla_formato"):
+            assert inspect(engine).has_table(table_name)
 
         assert "nombre" in {column["name"] for column in inspect(engine).get_columns("usuarios")}
 

@@ -6,7 +6,7 @@ import re
 import unicodedata
 import uuid
 from app.utils.entity_types import normalize_person_type, normalize_person_scope
-from app.models.database import Usuario, Proyecto, Persona, Catalogo, Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
+from app.models.database import Usuario, Proyecto, Persona, Catalogo, Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, PerfilParticipacion, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
 from app.utils.auth import generar_hash
 from app.utils.gestor import EDIT_PERMISSION, descendant_participation_ids, effective_permission
 from app.utils.dynamic_fields import SUPPORTED_FIELD_TYPES, validate_field_config
@@ -249,8 +249,8 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
     # =========================================================
     with tab_config:
         if is_super:
-            sub_proy, sub_estruc, sub_plantillas, sub_vars, sub_cats = st.tabs([
-                "📁 Proyectos", "👥 Estructura y Accesos", "📄 Plantillas", "📝 Variables y Evidencias", "📚 Catálogos"
+            sub_proy, sub_estruc, sub_plantillas, sub_perfiles, sub_vars, sub_cats = st.tabs([
+                "📁 Proyectos", "👥 Estructura y Accesos", "📄 Plantillas", "🧩 Perfiles", "📝 Variables y Evidencias", "📚 Catálogos"
             ])
         else:
             sub_proy, sub_estruc = st.tabs([
@@ -576,24 +576,39 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                         if not p_catalogo:
                             st.info("No hay entidades disponibles para vincular a este proyecto dentro de tu alcance.")
                         else:
-                            with st.form("form_vinc_exist"):
-                                p_id_vinc = st.selectbox(
-                                    "Persona / Entidad disponible:",
-                                    options=[p.id for p in p_catalogo],
-                                    format_func=lambda x: next(
-                                        f"{p.razon_social_nombre} ({p.tipo})"
-                                        for p in p_catalogo if p.id == x
+                            perfiles_disponibles = db.query(PerfilParticipacion).order_by(PerfilParticipacion.nombre).all()
+                            if not perfiles_disponibles:
+                                st.warning("Cree al menos un perfil en Configuración > Perfiles antes de vincular participaciones.")
+                            else:
+                                perfiles_map = {profile.id: profile.nombre for profile in perfiles_disponibles}
+                                with st.form("form_vinc_exist"):
+                                    p_id_vinc = st.selectbox(
+                                        "Persona / Entidad disponible:",
+                                        options=[p.id for p in p_catalogo],
+                                        format_func=lambda x: next(
+                                            f"{p.razon_social_nombre} ({p.tipo})"
+                                            for p in p_catalogo if p.id == x
+                                        )
                                     )
-                                )
-                                r_vinc = st.selectbox("Rol:", options=roles_disponibles)
-                                if st.form_submit_button("Vincular al Proyecto"):
-                                    db.add(Participacion(
-                                        proyecto_id=proy_target,
-                                        persona_id=p_id_vinc,
-                                        rol=r_vinc
-                                    ))
-                                    db.commit()
-                                    st.rerun()
+                                    r_vinc = st.selectbox("Rol:", options=roles_disponibles)
+                                    perfiles_vinc = st.multiselect(
+                                        "Perfiles de la participación:",
+                                        options=list(perfiles_map),
+                                        format_func=lambda x: perfiles_map[x],
+                                    )
+                                    if st.form_submit_button("Vincular al Proyecto"):
+                                        if not perfiles_vinc:
+                                            st.error("Asigne al menos un perfil.")
+                                        else:
+                                            nueva_participacion = Participacion(
+                                                proyecto_id=proy_target,
+                                                persona_id=p_id_vinc,
+                                                rol=r_vinc,
+                                                perfiles=[profile for profile in perfiles_disponibles if profile.id in perfiles_vinc],
+                                            )
+                                            db.add(nueva_participacion)
+                                            db.commit()
+                                            st.rerun()
 
                 # =================================================================
                 # NUEVA SECCIÓN: CATÁLOGO DE PERSONAS (Editable con agregaciones)
@@ -1010,6 +1025,85 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                             db.commit()
                             st.success("Plantilla eliminada.")
                             st.rerun()
+
+            # --- PERFILES DE PARTICIPACIÓN: CONFIGURACIÓN SUPERADMIN ---
+            # =========================================================
+            with sub_perfiles:
+                st.subheader("Perfiles de participación")
+                st.caption("Asigne a cada perfil sus documentos y secciones del formulario.")
+                plantillas_perfil = db.query(PlantillaFormato).order_by(PlantillaFormato.id).all()
+                opciones_plantillas_perfil = {tpl.id: f"{tpl.nombre} (#{tpl.id})" for tpl in plantillas_perfil}
+                secciones_perfil = sorted({
+                    str((campo.configuracion_json or {}).get("section") or "General").strip() or "General"
+                    for campo in db.query(ConfiguracionCampos).all()
+                })
+
+                with st.expander("➕ Crear perfil", expanded=False):
+                    with st.form("form_nuevo_perfil_participacion"):
+                        nombre_perfil_nuevo = st.text_input("Nombre del perfil")
+                        plantillas_perfil_nuevo = st.multiselect(
+                            "Documentos asociados",
+                            options=list(opciones_plantillas_perfil),
+                            format_func=lambda value: opciones_plantillas_perfil[value],
+                        )
+                        secciones_perfil_nuevo = st.multiselect(
+                            "Secciones visibles del formulario",
+                            options=secciones_perfil,
+                        )
+                        if st.form_submit_button("Crear perfil"):
+                            if not nombre_perfil_nuevo.strip():
+                                st.error("El nombre del perfil es obligatorio.")
+                            elif db.query(PerfilParticipacion).filter(
+                                PerfilParticipacion.nombre == nombre_perfil_nuevo.strip()
+                            ).first():
+                                st.error("Ya existe un perfil con ese nombre.")
+                            else:
+                                perfil_nuevo = PerfilParticipacion(
+                                    nombre=nombre_perfil_nuevo.strip(),
+                                    secciones_json=secciones_perfil_nuevo,
+                                    plantillas=[tpl for tpl in plantillas_perfil if tpl.id in plantillas_perfil_nuevo],
+                                )
+                                db.add(perfil_nuevo)
+                                db.commit()
+                                st.success("Perfil creado.")
+                                st.rerun()
+
+                perfiles_configurados = db.query(PerfilParticipacion).order_by(PerfilParticipacion.nombre).all()
+                if not perfiles_configurados:
+                    st.info("Aún no hay perfiles configurados.")
+                for perfil in perfiles_configurados:
+                    with st.expander(perfil.nombre, expanded=False):
+                        with st.form(f"form_editar_perfil_{perfil.id}"):
+                            nombre_perfil = st.text_input("Nombre", value=perfil.nombre)
+                            plantillas_actuales = [tpl.id for tpl in perfil.plantillas]
+                            plantillas_perfil_edit = st.multiselect(
+                                "Documentos asociados",
+                                options=list(opciones_plantillas_perfil),
+                                default=plantillas_actuales,
+                                format_func=lambda value: opciones_plantillas_perfil[value],
+                            )
+                            secciones_perfil_edit = st.multiselect(
+                                "Secciones visibles del formulario",
+                                options=secciones_perfil,
+                                default=[section for section in (perfil.secciones_json or []) if section in secciones_perfil],
+                            )
+                            if st.form_submit_button("Guardar perfil"):
+                                nombre_limpio = nombre_perfil.strip()
+                                duplicado = db.query(PerfilParticipacion).filter(
+                                    PerfilParticipacion.nombre == nombre_limpio,
+                                    PerfilParticipacion.id != perfil.id,
+                                ).first()
+                                if not nombre_limpio:
+                                    st.error("El nombre del perfil es obligatorio.")
+                                elif duplicado:
+                                    st.error("Ya existe otro perfil con ese nombre.")
+                                else:
+                                    perfil.nombre = nombre_limpio
+                                    perfil.secciones_json = secciones_perfil_edit
+                                    perfil.plantillas = [tpl for tpl in plantillas_perfil if tpl.id in plantillas_perfil_edit]
+                                    db.commit()
+                                    st.success("Perfil actualizado.")
+                                    st.rerun()
 
             # --- VARIABLES Y EVIDENCIAS: TABLAS CRUD ---
             # =========================================================
