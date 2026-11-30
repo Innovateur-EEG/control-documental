@@ -152,11 +152,12 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                 if vacio_gate:
                     campos_requeridos_pendientes.append(campo_gate.nombre_mostrar)
 
-            if campos_requeridos_pendientes:
+            if campos_requeridos_pendientes or not perfiles_actuales:
                 cantidad_pendientes = len(campos_requeridos_pendientes)
-                mensaje_bloqueo = (
-                    "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
-                )
+                if not perfiles_actuales:
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta asignar al menos un perfil. "
+                else:
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
                 if cantidad_pendientes > 3:
                     mensaje_bloqueo += (
                         f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
