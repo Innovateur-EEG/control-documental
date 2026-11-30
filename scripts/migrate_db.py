@@ -28,6 +28,18 @@ def migrate_schema(engine) -> bool:
             "Run 'mise run db-init' first, or use 'mise run db-setup'."
         )
 
+    required_profile_tables = ("participaciones", "plantillas_formato")
+    missing_profile_tables = [
+        table_name for table_name in required_profile_tables
+        if not inspector.has_table(table_name)
+    ]
+    if missing_profile_tables:
+        raise RuntimeError(
+            "Cannot create participation profiles. Missing required tables: "
+            + ", ".join(missing_profile_tables)
+            + ". Run 'mise run db-init' first."
+        )
+
     changed = False
     profile_tables = [
         PerfilParticipacion.__table__,
