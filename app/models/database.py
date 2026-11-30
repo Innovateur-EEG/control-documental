@@ -149,6 +149,7 @@ class PlantillaFormato(Base):
     rubricar_todas = Column(String, default="✅ Sí")
     firmas_json = Column(JSON, default=list) 
     ruta_plantilla_word = Column(String, nullable=True)
+    perfiles = relationship("PerfilParticipacion", secondary=perfil_plantilla_formato, back_populates="plantillas")
 
 class PerfilParticipacion(Base):
     __tablename__ = 'perfiles_participacion'
