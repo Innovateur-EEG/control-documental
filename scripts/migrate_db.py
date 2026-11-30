@@ -9,7 +9,13 @@ import sys
 from sqlalchemy import inspect, text
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.models.database import get_engine
+from app.models.database import (
+    Base,
+    PerfilParticipacion,
+    get_engine,
+    participacion_perfil,
+    perfil_plantilla_formato,
+)
 
 
 def migrate_schema(engine) -> bool:
@@ -23,6 +29,17 @@ def migrate_schema(engine) -> bool:
         )
 
     changed = False
+    profile_tables = [
+        PerfilParticipacion.__table__,
+        participacion_perfil,
+        perfil_plantilla_formato,
+    ]
+    existing_profile_tables = {
+        table.name for table in profile_tables if inspect(engine).has_table(table.name)
+    }
+    Base.metadata.create_all(bind=engine, tables=profile_tables)
+    changed = len(existing_profile_tables) != len(profile_tables)
+
     with engine.begin() as connection:
         if inspector.has_table("usuarios"):
             user_columns = {column["name"] for column in inspect(connection).get_columns("usuarios")}
