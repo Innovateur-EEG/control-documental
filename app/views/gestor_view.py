@@ -158,18 +158,19 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                     mensaje_bloqueo = "El paquete para firma está bloqueado hasta asignar al menos un perfil. "
                 else:
                     mensaje_bloqueo = "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
-                if cantidad_pendientes > 3:
-                    mensaje_bloqueo += (
-                        f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
-                    )
-                else:
-                    lista_pendientes = "\n".join(
-                        f"- {nombre}" for nombre in campos_requeridos_pendientes
-                    )
-                    mensaje_bloqueo += (
-                        "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
-                        + lista_pendientes
-                    )
+                if perfiles_actuales:
+                    if cantidad_pendientes > 3:
+                        mensaje_bloqueo += (
+                            f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
+                        )
+                    else:
+                        lista_pendientes = "\n".join(
+                            f"- {nombre}" for nombre in campos_requeridos_pendientes
+                        )
+                        mensaje_bloqueo += (
+                            "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
+                            + lista_pendientes
+                        )
                 st.info(mensaje_bloqueo)
                 subtab_form, subtab_evid = st.tabs(["📝 Formulario de Captura", "📎 Documentos Adjuntos"])
                 subtab_paquete = None
