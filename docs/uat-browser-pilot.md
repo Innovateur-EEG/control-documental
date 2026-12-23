@@ -25,6 +25,9 @@ python -B -m scripts.uat_browser --confirm-test-target --target-sha 2245f5914652
 ```
 Role credentials are requested interactively (password masked). Optionally provide `CD_UAT_SUPERADMIN_EMAIL`, `CD_UAT_SUPERADMIN_PASSWORD` and equivalents `ADMIN`, `GESTOR` as env vars, never in command history or files. Test accounts must already exist and not require password change. Never commit logs; report output must be outside checkout. Add roles in the command only when their synthetic credentials are verified. Exit 1 if any actual automated step errors; skips aren't a pass. If the screen requires temporary password reset, stop and provision an approved synthetic account separately.
 
+## Hosted Streamlit and existing browser
+On Windows with existing Microsoft Edge, set `$env:CD_UAT_BROWSER_CHANNEL = 'msedge'` before running. No separate Chromium download is required. The isolated pilot used Playwright 1.60.0. Both credential prompts are masked. The login selector searches only same-origin frames; verify that the hosted app frame is on the confirmed test origin. On Streamlit Community Cloud, if the outer hosting shell is slow or the frame is not ready, the operator may use its verified direct embedded app URL (same origin, observed path `/~/+/`) while keeping the confirmed target origin in `CD_UAT_ALLOWED_TARGET`. This exercises the real app, excluding shell loading overhead; record which URL shape was used. Do not use unverified iframe URLs.
+
 ## UAT matrix (17 scenarios)
 
 | ID | Scope | Expected | Automation coverage |
