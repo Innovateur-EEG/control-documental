@@ -102,3 +102,12 @@ class TestPolicy(unittest.TestCase):
             self.assertEqual(preview_pilot(db, rows)[0]["action"], "reuse")
             rows["proyectos"] *= 2
             self.assertEqual([r["action"] for r in preview_pilot(db, rows)], ["conflict"]*3)
+
+    def test_renewal_keeps_prior_file_and_signed_reference(self):
+        from app.utils.capture_policy import renewed_metadata
+        old = {"expires": "2026-01-02", "history": [{"path": "v0"}], "signed": "demo"}
+        updated = renewed_metadata(old, "v1", "qa.pdf", {"issued": "2026-02-01", "expires": None})
+        self.assertEqual([r["path"] for r in updated["history"]], ["v0", "v1"])
+        self.assertEqual(updated["history"][1]["expires"], old["expires"])
+        self.assertEqual(updated["signed"], "demo")
+        self.assertEqual(len(old["history"]), 1)

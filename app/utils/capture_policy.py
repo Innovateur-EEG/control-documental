@@ -164,3 +164,10 @@ def render_values(fields, values):
                 raise ValueError("Alias fiscal ambiguo")
             result[alias] = values[key]
     return result
+
+
+def renewed_metadata(previous, previous_path, filename, dates):
+    metadata = dict(previous or {})
+    history = list(metadata.pop("history", []))
+    history.append({**metadata, "path": previous_path})
+    return {**metadata, **dates, "history": history, "nombre_original": filename}

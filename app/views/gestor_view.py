@@ -15,7 +15,7 @@ from app.utils.perfiles import aggregate_templates, filter_fields_by_sections, p
 from app.utils.entity_types import normalize_person_type, scope_applies
 from uuid import uuid4
 from app.utils.capture_policy import (
-    editable, render_values, read_capture, save_capture, expiration, evidence_problem,
+    editable, renewed_metadata, render_values, read_capture, save_capture, expiration, evidence_problem,
 )
 
 def limpiar_nombre_archivo(nombre: str) -> str:
@@ -276,10 +276,14 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                         ):
                             return False
                         if prefilling:
-                            return cfg.get("prefill") is True and field.llave_jinja not in datos_actuales
+                            return field.llave_jinja in prefill_keys
                         return editable(cfg, True, field.llave_jinja in unlocked)
 
+                    prefill_keys = set()
                     for field in campos_ordenados:
+                        if prefilling and _field_config(field).get("prefill") is True and field.llave_jinja not in datos_actuales:
+                            if st.checkbox(f"Precargar {field.nombre_mostrar}", key="initial_" + field_key(field)):
+                                prefill_keys.add(field.llave_jinja)
                         if not prefilling and not es_solo_lectura and _field_config(field).get("edit_mode") == "visual":
                             if st.checkbox(f"Editar {field.nombre_mostrar}", key="unlock_" + field_key(field)):
                                 unlocked.add(field.llave_jinja)
@@ -585,12 +589,9 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                                 doc_ev.estatus = "Cargado"
                                                 old_path = doc_ev.ruta_archivo
                                                 doc_ev.ruta_archivo = ruta_ev
-                                                metadata_ev = dict(doc_ev.metadata_json or {})
-                                                history = list(metadata_ev.pop("history", []))
-                                                history.append({**metadata_ev, "path": old_path})
-                                                metadata_ev.update(**dates, history=history)
-                                                metadata_ev["nombre_original"] = archivo_ev.name
-                                                doc_ev.metadata_json = metadata_ev
+                                                doc_ev.metadata_json = renewed_metadata(
+                                                    doc_ev.metadata_json, old_path, archivo_ev.name, dates
+                                                )
                                                 flag_modified(doc_ev, "metadata_json")
                                             db.commit()
 

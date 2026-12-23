@@ -6,6 +6,7 @@ from streamlit.testing.v1 import AppTest
 @pytest.mark.parametrize("permission,unlock,valid", [
     ("Solo Lectura", True, True),
     ("Lectura y Escritura", False, False),
+    ("Lectura y Escritura", True, "expired"),
     ("Lectura y Escritura", True, True),
 ])
 def test_gestor_gates(permission, unlock, valid):
@@ -36,7 +37,7 @@ with Session(engine) as db:
     if valid:
         db.add(DocumentoExpediente(participacion=part, categoria_documento="Evidencia_Adjunta",
               tipo_documento="ID", estatus="Cargado", ruta_archivo="demo",
-              metadata_json={"expires":"2099-01-01"}))
+              metadata_json={"expires":"2000-01-01" if valid == "expired" else "2099-01-01"}))
     db.commit()
     if unlock:
         st.session_state["unlock_field_1_1_2_0_False"] = True
@@ -49,4 +50,4 @@ with Session(engine) as db:
     assert disabled["x"]
     assert disabled["y"] == (readonly or not unlock)
     assert disabled["z"] == readonly
-    assert at.button(key="btn_gen_1").disabled == (readonly or not valid)
+    assert at.button(key="btn_gen_1").disabled == (readonly or valid is not True)
