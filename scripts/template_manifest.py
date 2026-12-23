@@ -15,7 +15,9 @@ from jinja2 import Environment, meta, nodes
 from jinja2.exceptions import TemplateError
 import openpyxl
 
-SCHEMA_VERSION = "1.0"
+from scripts.template_scope_contract import META, reconcile
+
+SCHEMA_VERSION = "1.1"
 BASE_SHA = "2245f59146526d994234ce62a5aa8f5d6c7cb262"
 SYSTEM = {"nombre": "Persona.razon_social_nombre", "rfc": "Persona.rfc"}
 CUSTOM_FILTERS = {"mark", "mark_not", "prefix"}
@@ -221,13 +223,14 @@ def dictionary_rows(data, suffix):
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("llave_jinja"), str) or not KEY.fullmatch(row["llave_jinja"]):
             raise ValueError("Dictionary contains an invalid key")
-        if set(row) - {"llave_jinja", "current", "desired", "profile_candidate"}:
+        if set(row) - ({"llave_jinja", "current", "desired", "profile_candidate"} | META):
             raise ValueError("Unexpected dictionary property")
         p = row.get("profile_candidate")
         if p is not None and not isinstance(p, str):
             raise ValueError("profile_candidate must be an explicit label or null")
         normalized = dict(llave_jinja=row["llave_jinja"], current=row.get("current"),
-                          desired=row.get("desired"), profile_candidate=p or None)
+                          desired=row.get("desired"), profile_candidate=p or None,
+                          **{k: row[k] for k in META if k in row})
         if normalized not in grouped[row["llave_jinja"]]:
             grouped[row["llave_jinja"]].append(normalized)
     return grouped
@@ -265,6 +268,7 @@ def manifest(sources, dictionary, dictionary_hash):
         source_reports.append(dict(file=filename, sha256=digest, format=suffix, issues=issues))
         for ref in refs:
             grouped[ref["key"]].append(dict(source=filename, source_sha256=digest, **ref))
+    dictionary_issues = reconcile(dictionary)
     suggestions = []
     for key, refs in sorted(grouped.items()):
         unique = {json.dumps(r, sort_keys=True): r for r in refs}
@@ -272,12 +276,23 @@ def manifest(sources, dictionary, dictionary_hash):
         entries = dictionary.get(key, [])
         classification, action, profile, reason = classify(key, entries, refs)
         entry = entries[0] if len(entries) == 1 else {}
+        blockers = dictionary_issues.get(key, [])
+        if blockers:
+            classification, action, reason = "capture_candidate", "conflict", "; ".join(blockers)
+        elif entry.get("alias_of") is not None:
+            if any(ref["complex_expression"] for ref in refs):
+                classification, action, reason = "capture_candidate", "conflict", "Complex alias expression requires manual review"
+            else:
+                classification, action, reason = "alias", "reuse", "Explicit canonical alias; review only"
         suggestions.append(dict(llave_jinja=key, classification=classification, proposal=action,
+                                scope=entry.get("scope"), alias_of=entry.get("alias_of"),
+                                profiles=entry.get("profiles"), relation_selector=entry.get("relation_selector"),
                                 profile_candidate=profile, reason=reason,
                                 current=entry.get("current"), desired=entry.get("desired"),
                                 required=None, references=refs))
     return dict(schema_version=SCHEMA_VERSION, baseline_sha=BASE_SHA, dry_run=True,
                 dictionary_sha256=dictionary_hash, sources=source_reports, suggestions=suggestions,
+                dictionary_issues=dictionary_issues,
                 warnings=["No DB/Storage inspection or writes; dictionary is operator-supplied",
                           "Field type/required/options/profile never inferred from template text",
                           "Issue 16: only nombre/rfc confirmed renderer seeds; other system fields remain unresolved",
@@ -291,7 +306,7 @@ def write_manifest(output, data):
     output.mkdir(parents=True, exist_ok=False)
     (output/"manifest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     with (output/"fields.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        cols = ["llave_jinja", "classification", "proposal", "profile_candidate", "reason", "references"]
+        cols = ["llave_jinja", "classification", "proposal", "scope", "alias_of", "profile_candidate", "reason", "references"]
         writer = csv.DictWriter(f, fieldnames=cols)
         writer.writeheader()
         for row in data["suggestions"]:
