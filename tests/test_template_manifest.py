@@ -4,7 +4,7 @@ import json
 import unittest
 import zipfile
 
-from scripts.template_manifest import dictionary_rows, extract, manifest, sha, excel_safe
+from scripts.template_manifest import dictionary_rows, extract, manifest, sha, excel_safe, prepare_seed_candidates
 
 def package(entries):
     mem = io.BytesIO()
@@ -84,6 +84,32 @@ class TestManifest(unittest.TestCase):
                         {"llave_jinja":"ingreso","current":field("ingreso","different")}]).encode()
         m=manifest([("a.docx",word_fixture(),".docx")],dictionary_rows(raw,".json"),sha(raw))
         self.assertEqual(next(r for r in m["suggestions"] if r["llave_jinja"]=="ingreso")["proposal"],"conflict")
+    def test_seed_candidates_only_explicit_independent_safe_fields(self):
+        def definition(key, config):
+            return {**field(key), "opciones_json": [], "regla_validacion": None,
+                    "configuracion_json": config}
+        independent = {"section": "Synthetic", "required": False}
+        rows = [
+            {"llave_jinja": "ingreso", "scope": "persona",
+             "desired": definition("ingreso", independent)},
+            {"llave_jinja": "bandera", "scope": "persona",
+             "desired": definition("bandera", {**independent, "required": True})},
+            {"llave_jinja": "desconocido", "scope": "participacion",
+             "desired": definition("desconocido", independent)},
+        ]
+        raw = json.dumps(rows).encode()
+        result = manifest([("a.docx", word_fixture(), ".docx")],
+                          dictionary_rows(raw, ".json"), sha(raw))
+        candidates = prepare_seed_candidates(result, ["ingreso", "bandera", "desconocido", "missing", "ingreso"])
+        self.assertFalse(candidates["writes_authorized"])
+        rows = {r["llave_jinja"]: r for r in candidates["entries"]}
+        self.assertEqual(rows["ingreso"]["status"], "candidate")
+        self.assertEqual(rows["ingreso"]["values"], definition("ingreso", independent))
+        self.assertEqual({rows[key]["status"] for key in ("bandera", "desconocido", "missing")}, {"held"})
+        self.assertTrue(all("values" not in rows[key] for key in ("bandera", "desconocido", "missing")))
+        self.assertEqual(candidates, prepare_seed_candidates(result, ["missing", "desconocido", "bandera", "ingreso"]))
+        self.assertNotIn("nombre", rows)
+
     def test_csv_and_formula_injection(self):
         raw='llave_jinja,current,desired,profile_candidate\nx,,,Demo\n'.encode()
         self.assertEqual(dictionary_rows(raw,".csv")["x"][0]["profile_candidate"],"Demo")
