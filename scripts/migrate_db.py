@@ -10,7 +10,7 @@ from sqlalchemy import inspect, text
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.models.database import (
-    Base,
+    Base, CaptureRevision,
     PerfilParticipacion,
     get_engine,
     participacion_perfil,
@@ -42,6 +42,7 @@ def migrate_schema(engine) -> bool:
 
     changed = False
     profile_tables = [
+        CaptureRevision.__table__,
         PerfilParticipacion.__table__,
         participacion_perfil,
         perfil_plantilla_formato,

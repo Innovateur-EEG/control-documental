@@ -86,7 +86,7 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(next(r for r in m["suggestions"] if r["llave_jinja"]=="ingreso")["proposal"],"conflict")
     def test_seed_candidates_only_explicit_independent_safe_fields(self):
         def definition(key, config):
-            return {**field(key), "opciones_json": [], "regla_validacion": None,
+            return {**field(key), "roles_aplica": [], "opciones_json": [], "regla_validacion": None,
                     "configuracion_json": config}
         independent = {"section": "Synthetic", "required": False}
         rows = [
@@ -104,6 +104,12 @@ class TestManifest(unittest.TestCase):
         self.assertFalse(candidates["writes_authorized"])
         rows = {r["llave_jinja"]: r for r in candidates["entries"]}
         self.assertEqual(rows["ingreso"]["status"], "candidate")
+        import copy
+        restricted = copy.deepcopy(result)
+        next(item for item in restricted["suggestions"] if item["llave_jinja"] == "ingreso")["desired"]["roles_aplica"] = ["Demo"]
+        held = prepare_seed_candidates(restricted, ["ingreso"])["entries"][0]
+        self.assertEqual(held["status"], "held")
+        self.assertIn("requires_role_or_validation_review", held["reasons"])
         self.assertEqual(rows["ingreso"]["values"], definition("ingreso", independent))
         self.assertEqual({rows[key]["status"] for key in ("bandera", "desconocido", "missing")}, {"held"})
         self.assertTrue(all("values" not in rows[key] for key in ("bandera", "desconocido", "missing")))

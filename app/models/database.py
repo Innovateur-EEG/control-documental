@@ -237,3 +237,16 @@ def get_db_session():
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+
+
+class CaptureRevision(Base):
+    __tablename__ = "capture_revisions"
+    scope = Column(String, primary_key=True)
+    owner = Column(Integer, primary_key=True)
+    name = Column(String, primary_key=True)
+    version = Column(Integer, primary_key=True)
+    previous = Column(JSON)
+    value = Column(JSON)
+    actor_id = Column(Integer, nullable=False)
+    source = Column(String, nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
