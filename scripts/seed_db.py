@@ -115,7 +115,72 @@ def seed_database(session: Session) -> int:
     return inserted
 
 
+def preview_pilot(session, snapshots):
+    """Read-only, dependency-ordered diff of reviewed ORM snapshots.
+
+    FK values must already be mapped to destination ids. Never expose user data.
+    """
+    from app.models.database import Base
+    from collections import Counter
+    from sqlalchemy import select
+    identities = {
+        "proyectos": ("nombre",),
+        "usuarios": ("email",),
+        "personas": ("tipo", "rfc"),
+        "participaciones": ("proyecto_id", "persona_id", "rol"),
+        "jerarquia_participaciones": ("padre_id", "hijo_id", "tipo_relacion"),
+        "configuracion_campos": ("llave_jinja", "tipo_persona"),
+        "perfiles_participacion": ("nombre",),
+        "participacion_perfil": ("participacion_id", "perfil_id"),
+        "plantillas_formato": ("nombre",),
+        "perfil_plantilla_formato": ("perfil_id", "plantilla_id"),
+        "configuracion_evidencias": ("nombre_evidencia", "tipo_persona"),
+        "usuario_persona_gestor": ("usuario_id", "persona_id"),
+    }
+    if set(snapshots) - set(identities):
+        raise ValueError("Tabla no admitida")
+    report = []
+    with session.no_autoflush:
+        for name, keys in identities.items():
+            if name not in snapshots:
+                continue
+            table = Base.metadata.tables[name]
+            rows = snapshots[name]
+            def identity(row):
+                return tuple(row.get(k) for k in keys)
+            counts = Counter(identity(r) for r in rows)
+            for index, row in enumerate(rows, 1):
+                if set(row) - set(table.c.keys()) or "password_hash" in row:
+                    raise ValueError("Columnas no admitidas")
+                key = identity(row)
+                action = "conflict"
+                if all(key) and counts[key] == 1:
+                    where = [table.c[k] == row[k] for k in keys]
+                    found = session.execute(select(*[table.c[k] for k in row]).where(*where)).mappings().all()
+                    if len(found) == 1 and all(found[0][k] == v for k, v in row.items()):
+                        action = "reuse"
+                    elif not found and name != "usuarios" and "id" not in row:
+                        action = "create"
+                        for fk in table.foreign_keys:
+                            value = row.get(fk.parent.name)
+                            if not session.scalar(select(fk.column).where(fk.column == value)):
+                                action = "unresolved_fk"
+                report.append({"table": name, "row": index, "action": action})
+    return report
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--dry-run"]:
+        import json
+        session = SessionLocal()
+        try:
+            print(json.dumps(preview_pilot(session, {"configuracion_campos": BASE_FIELDS})))
+        finally:
+            session.rollback()
+            session.close()
+        return
+    if sys.argv[1:]:
+        raise SystemExit("Uso: seed_db.py [--dry-run]")
     session = SessionLocal()
     try:
         inserted = seed_database(session)

@@ -6,12 +6,17 @@ import streamlit as st
 import pandas as pd
 from docxtpl import DocxTemplate
 from sqlalchemy.orm.attributes import flag_modified
-from app.models.database import Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
+from app.models.database import Participacion, JerarquiaParticipacion, DocumentoExpediente, PlantillaFormato, PerfilParticipacion, ConfiguracionCampos, ConfiguracionEvidencia, UsuarioPersonaGestor, supabase_client
 from app.utils.gestor import EDIT_PERMISSION, READ_ONLY_PERMISSION, descendant_participation_ids, effective_permission
 from app.utils.documentos import procesar_plantillas_a_pdf, fusionar_pdfs, obtener_ruta_paquete_generado, limpiar_metadatos_reinicio_paquete
 from app.utils.dynamic_fields import checkbox_value, dependent_options, field_config, field_is_visible, merge_capture_values, number_widget_options, text_widget_options, validate_submitted_value
 from app.utils.evidencias import upload_then_persist
+from app.utils.perfiles import aggregate_templates, filter_fields_by_sections, profile_sections
 from app.utils.entity_types import normalize_person_type, scope_applies
+from uuid import uuid4
+from app.utils.capture_policy import (
+    editable, renewed_metadata, render_values, read_capture, save_capture, expiration, evidence_problem,
+)
 
 def limpiar_nombre_archivo(nombre: str) -> str:
     import unicodedata, re
@@ -97,13 +102,24 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
             else:
                 c_head2.success("✏️ Edición Completa")
 
+            perfiles_actuales = list(part.perfiles or [])
+            secciones_perfil_actuales = profile_sections(perfiles_actuales)
+
             # --- Gate the signing-package workflow on persisted required capture fields. ---
-            datos_guardados_gate = part.persona.datos_json or {}
-            campos_gate = [
-                campo for campo in db.query(ConfiguracionCampos).all()
-                if scope_applies(campo.tipo_persona, part.persona.tipo)
-                and (not campo.roles_aplica or part.rol in campo.roles_aplica)
-            ]
+
+            campos_gate = filter_fields_by_sections(
+                [
+                    campo for campo in db.query(ConfiguracionCampos).all()
+                    if scope_applies(campo.tipo_persona, part.persona.tipo)
+                    and (not campo.roles_aplica or part.rol in campo.roles_aplica)
+                ],
+                secciones_perfil_actuales,
+            )
+            try:
+                datos_guardados_gate, _ = read_capture(db, part, campos_gate)
+            except ValueError as exc:
+                st.error(f"Revise la configuración antes de generar: {exc}")
+                return
             campos_requeridos_pendientes = []
             for campo_gate in campos_gate:
                 config_gate = field_config(getattr(campo_gate, "configuracion_json", None))
@@ -145,23 +161,25 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                 if vacio_gate:
                     campos_requeridos_pendientes.append(campo_gate.nombre_mostrar)
 
-            if campos_requeridos_pendientes:
+            if campos_requeridos_pendientes or not perfiles_actuales:
                 cantidad_pendientes = len(campos_requeridos_pendientes)
-                mensaje_bloqueo = (
-                    "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
-                )
-                if cantidad_pendientes > 3:
-                    mensaje_bloqueo += (
-                        f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
-                    )
+                if not perfiles_actuales:
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta asignar al menos un perfil. "
                 else:
-                    lista_pendientes = "\n".join(
-                        f"- {nombre}" for nombre in campos_requeridos_pendientes
-                    )
-                    mensaje_bloqueo += (
-                        "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
-                        + lista_pendientes
-                    )
+                    mensaje_bloqueo = "El paquete para firma está bloqueado hasta completar y guardar el formulario. "
+                if perfiles_actuales:
+                    if cantidad_pendientes > 3:
+                        mensaje_bloqueo += (
+                            f"Faltan {cantidad_pendientes} campos obligatorios para completar el formulario."
+                        )
+                    else:
+                        lista_pendientes = "\n".join(
+                            f"- {nombre}" for nombre in campos_requeridos_pendientes
+                        )
+                        mensaje_bloqueo += (
+                            "Complete y guarde los siguientes campos obligatorios en «Formulario de Captura»:\n\n"
+                            + lista_pendientes
+                        )
                 st.info(mensaje_bloqueo)
                 subtab_form, subtab_evid = st.tabs(["📝 Formulario de Captura", "📎 Documentos Adjuntos"])
                 subtab_paquete = None
@@ -174,12 +192,51 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
             # TAB 1: FORMULARIO DINÁMICO
             # ==========================================
             with subtab_form:
+                perfiles_disponibles = db.query(PerfilParticipacion).order_by(PerfilParticipacion.nombre).all()
+                perfiles_map = {perfil.id: perfil.nombre for perfil in perfiles_disponibles}
+                perfiles_seleccionados_ids = st.multiselect(
+                    "Perfiles de esta participación",
+                    options=list(perfiles_map),
+                    default=[perfil.id for perfil in perfiles_actuales],
+                    format_func=lambda value: perfiles_map[value],
+                    disabled=es_solo_lectura,
+                    key=f"participation_profiles_{part.id}",
+                    help="Los documentos y secciones visibles se agregan desde todos los perfiles seleccionados.",
+                )
+                if not perfiles_disponibles:
+                    st.warning("No hay perfiles configurados. Un SuperAdmin debe crear perfiles antes de guardar esta participación.")
+                elif not perfiles_seleccionados_ids:
+                    st.warning("Asigne al menos un perfil para poder guardar esta participación.")
+                elif not es_solo_lectura and st.button(
+                    "Guardar perfiles", key=f"save_profiles_{part.id}"
+                ):
+                    part.perfiles = [perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]
+                    db.commit()
+                    st.success("Perfiles actualizados.")
+                    st.rerun()
+
                 if es_solo_lectura:
                     st.info("ℹ️ Modo Consulta: Los formularios están bloqueados.")
                     
-                datos_actuales = part.persona.datos_json or {}
+
                 todos_campos = db.query(ConfiguracionCampos).all()
-                campos_aplicables = [c for c in todos_campos if scope_applies(c.tipo_persona, part.persona.tipo) and (not c.roles_aplica or part.rol in c.roles_aplica)]
+                campos_aplicables = filter_fields_by_sections(
+                    [c for c in todos_campos if scope_applies(c.tipo_persona, part.persona.tipo) and (not c.roles_aplica or part.rol in c.roles_aplica)],
+                    profile_sections([perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]),
+                )
+                try:
+                    datos_actuales, versions = read_capture(db, part, campos_aplicables)
+                except ValueError as exc:
+                    st.error(f"Configuración inválida: {exc}")
+                    return
+                unlocked = set()
+                prefilling = False
+                if not es_solo_lectura and user_actual.tipo_usuario == "SuperAdmin" and any(
+                    (f.configuracion_json or {}).get("prefill") for f in campos_aplicables
+                ):
+                    prefilling = st.checkbox("Precargar solo campos configurados vacíos", key=f"prefill_{part.id}")
+                if any((f.configuracion_json or {}).get("edit_mode") in ("visual", "locked") for f in campos_aplicables):
+                    st.caption("Si un dato bloqueado es incorrecto, contacte a su gestor.")
                 
                 if campos_aplicables:
                     # Configuration is metadata-driven. Conditional fields need reruns, so widgets
@@ -206,6 +263,30 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                     columnas = st.columns(2)
                     seccion_actual = None
                     indice_columna = 0
+                    def field_key(field):
+                        return f"field_{user_actual.id}_{part.id}_{field.id}_{versions[field.llave_jinja]}_{prefilling}"
+
+                    def writable(field):
+                        cfg = _field_config(field)
+                        if es_solo_lectura:
+                            return False
+                        if cfg.get("scope") == "proyecto" and not (
+                            user_actual.tipo_usuario == "SuperAdmin" or
+                            (user_actual.tipo_usuario == "Admin" and part.proyecto in user_actual.proyectos_admin)
+                        ):
+                            return False
+                        if prefilling:
+                            return field.llave_jinja in prefill_keys
+                        return editable(cfg, True, field.llave_jinja in unlocked)
+
+                    prefill_keys = set()
+                    for field in campos_ordenados:
+                        if prefilling and _field_config(field).get("prefill") is True and field.llave_jinja not in datos_actuales:
+                            if st.checkbox(f"Precargar {field.nombre_mostrar}", key="initial_" + field_key(field)):
+                                prefill_keys.add(field.llave_jinja)
+                        if not prefilling and not es_solo_lectura and _field_config(field).get("edit_mode") == "visual":
+                            if st.checkbox(f"Editar {field.nombre_mostrar}", key="unlock_" + field_key(field)):
+                                unlocked.add(field.llave_jinja)
 
                     for c in campos_ordenados:
                         config = _field_config(c)
@@ -214,8 +295,8 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                         valores_para_reglas = dict(datos_actuales)
                         valores_para_reglas.update(nuevos_datos)
                         for llave_regla, campo_regla in campo_por_llave.items():
-                            clave_regla = f"field_{part.id}_{campo_regla.id}"
-                            if clave_regla in st.session_state:
+                            clave_regla = field_key(campo_regla)
+                            if writable(campo_regla) and clave_regla in st.session_state:
                                 valores_para_reglas[llave_regla] = st.session_state[clave_regla]
                         try:
                             visible = field_is_visible(config, valores_para_reglas)
@@ -234,7 +315,11 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
 
                         col = columnas[indice_columna % 2]
                         indice_columna += 1
-                        widget_key = f"field_{part.id}_{c.id}"
+                        widget_key = field_key(c)
+                        if not writable(c):
+                            col.text_input(c.nombre_mostrar, value=str(datos_actuales.get(c.llave_jinja, "")),
+                                           disabled=True, key="locked_" + widget_key)
+                            continue
                         val_previo = st.session_state.get(widget_key, datos_actuales.get(c.llave_jinja, config.get("default")))
                         ayuda = str(config.get("help") or "") or None
 
@@ -244,8 +329,8 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                             valores_para_reglas = dict(datos_actuales)
                             valores_para_reglas.update(nuevos_datos)
                             for llave_regla, campo_regla in campo_por_llave.items():
-                                clave_regla = f"field_{part.id}_{campo_regla.id}"
-                                if clave_regla in st.session_state:
+                                clave_regla = field_key(campo_regla)
+                                if writable(campo_regla) and clave_regla in st.session_state:
                                     valores_para_reglas[llave_regla] = st.session_state[clave_regla]
                             try:
                                 opciones = dependent_options(config, valores_para_reglas, opciones)
@@ -330,22 +415,26 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                 st.warning(f"Tipo de campo no compatible: '{tipo}' ({c.nombre_mostrar}).")
                                 nuevos_datos[c.llave_jinja] = val_previo
 
-                    submit_btn = st.button("Validar y Guardar Datos", key=f"save_datos_{part.id}", disabled=es_solo_lectura)
-                    if submit_btn and not es_solo_lectura:
+                    submit_btn = st.button(
+                        "Validar y Guardar Datos",
+                        key=f"save_datos_{part.id}",
+                        disabled=es_solo_lectura or not perfiles_seleccionados_ids,
+                    )
+                    if submit_btn and not es_solo_lectura and perfiles_seleccionados_ids:
                         errores = []
                         for c in campos_ordenados:
                             if c.llave_jinja not in nuevos_datos:
                                 continue
                             val = nuevos_datos.get(c.llave_jinja)
                             config = _field_config(c)
-                            if config.get("required", False) and (val is None or val == "" or val == [] or (c.tipo_input == "Casilla" and val is not True)):
+                            if not prefilling and config.get("required", False) and (val is None or val == "" or val == [] or (c.tipo_input == "Casilla" and val is not True)):
                                 errores.append(f"❌ '{c.nombre_mostrar}' es obligatorio.")
                             if "options_map" in config:
                                 valores_validacion = dict(datos_actuales)
                                 valores_validacion.update(nuevos_datos)
                                 for llave_regla, campo_regla in campo_por_llave.items():
-                                    clave_regla = f"field_{part.id}_{campo_regla.id}"
-                                    if clave_regla in st.session_state:
+                                    clave_regla = field_key(campo_regla)
+                                    if writable(campo_regla) and clave_regla in st.session_state:
                                         valores_validacion[llave_regla] = st.session_state[clave_regla]
                                 try:
                                     if not validate_submitted_value(config, val, valores_validacion, c.opciones_json or []):
@@ -371,9 +460,11 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                 k: (v.strftime("%Y-%m-%d") if isinstance(v, datetime.date) else v)
                                 for k, v in nuevos_datos.items()
                             }
-                            datos_guardados = merge_capture_values(datos_actuales, valores_a_guardar)
-                            part.persona.datos_json = datos_guardados
-                            flag_modified(part.persona, "datos_json")
+                            save_capture(db, part, campos_aplicables, valores_a_guardar, user_actual,
+                                         not es_solo_lectura, unlocked, prefill=prefilling, expected=versions)
+                            part.perfiles = [perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]
+
+
                             db.commit()
                             st.success("✅ Datos guardados.")
                             st.rerun()
@@ -385,6 +476,7 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                 st.write("📎 **Documentos Adjuntos Requeridos**")
                 todas_evidencias = db.query(ConfiguracionEvidencia).all()
                 evidencias_aplicables = [e for e in todas_evidencias if scope_applies(e.tipo_persona, part.persona.tipo) and (not e.roles_aplica or part.rol in e.roles_aplica)]
+                pendientes_ev = []
                 
                 if not evidencias_aplicables:
                     st.info("No se requieren documentos probatorios adicionales para este perfil.")
@@ -396,6 +488,15 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                             st.markdown(f"**{ev.nombre_evidencia}**")
                             config_evidencia = ev.configuracion_json or {}
                             vigencia = config_evidencia.get("vigencia")
+                            problem = evidence_problem(config_evidencia, doc_ev, datetime.date.today())
+                            if problem:
+                                st.warning(problem)
+                                if config_evidencia.get("required"):
+                                    pendientes_ev.append(ev.nombre_evidencia)
+                            elif doc_ev:
+                                end = expiration(config_evidencia, doc_ev.metadata_json or {}, datetime.date.today())
+                                if end:
+                                    st.caption(f"Vence: {end.isoformat()}")
                             if vigencia not in (None, ""):
                                 vigencia_texto = (
                                     f"{vigencia} días"
@@ -433,6 +534,8 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                         with col_ev2:
                             upload_form_key = f"form_ev_{part.id}_{ev.id}"
                             with st.form(upload_form_key, clear_on_submit=True):
+                                issued = st.date_input("Emisión", value=None, disabled=es_solo_lectura, key=upload_form_key+"_issued")
+                                expires = st.date_input("Vencimiento impreso", value=None, disabled=es_solo_lectura, key=upload_form_key+"_expires")
                                 archivo_ev = st.file_uploader(
                                     "Subir o reemplazar archivo (.pdf, .jpg, .png)",
                                     type=["pdf", "jpg", "jpeg", "png"],
@@ -444,11 +547,18 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                     "Cargar/Actualizar evidencia",
                                     disabled=es_solo_lectura,
                                 )
-                            if guardar_evidencia:
+                            if guardar_evidencia and not es_solo_lectura:
                                 if not archivo_ev:
                                     st.warning("Selecciona un archivo antes de continuar.")
                                 else:
-                                    ts = int(datetime.datetime.now().timestamp() * 1000)
+                                    dates = {"issued": issued.isoformat() if issued else None,
+                                             "expires": expires.isoformat() if expires else None}
+                                    try:
+                                        expiration(config_evidencia, dates, datetime.date.today())
+                                    except (ValueError, OverflowError, TypeError) as exc:
+                                        st.error(str(exc))
+                                        continue
+                                    ts = uuid4().hex
                                     proy_limpio = limpiar_nombre_archivo(part.proyecto.nombre)
                                     nombre_limpio = limpiar_nombre_archivo(ev.nombre_evidencia)
                                     pers_limpio = limpiar_nombre_archivo(part.persona.razon_social_nombre)
@@ -473,14 +583,15 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                                     tipo_documento=ev.nombre_evidencia,
                                                     estatus="Cargado",
                                                     ruta_archivo=ruta_ev,
-                                                    metadata_json={"nombre_original": archivo_ev.name},
+                                                    metadata_json={**dates, "nombre_original": archivo_ev.name},
                                                 ))
                                             else:
                                                 doc_ev.estatus = "Cargado"
+                                                old_path = doc_ev.ruta_archivo
                                                 doc_ev.ruta_archivo = ruta_ev
-                                                metadata_ev = dict(doc_ev.metadata_json or {})
-                                                metadata_ev["nombre_original"] = archivo_ev.name
-                                                doc_ev.metadata_json = metadata_ev
+                                                doc_ev.metadata_json = renewed_metadata(
+                                                    doc_ev.metadata_json, old_path, archivo_ev.name, dates
+                                                )
                                                 flag_modified(doc_ev, "metadata_json")
                                             db.commit()
 
@@ -490,6 +601,7 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                             db.rollback,
                                             lambda: supabase_client.storage.from_("expedientes").remove([ruta_ev]),
                                         )
+                                        st.session_state.pop(f"evidencia_bytes_{part.id}_{ev.id}", None)
                                         st.success("Evidencia cargada y registrada.")
                                         st.rerun()
                                     except Exception as e:
@@ -501,13 +613,16 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
             if subtab_paquete is not None:
                 with subtab_paquete:
                     st.write("📄 **Gestión del Paquete para firma**")
+                    if pendientes_ev:
+                        st.error("Evidencia obligatoria pendiente o inválida: " + ", ".join(pendientes_ev))
                     
                     doc_exp = db.query(DocumentoExpediente).filter_by(
                         participacion_id=part.id,
                         categoria_documento="Paquete",
                         tipo_documento="Paquete Unificado",
                     ).first()
-                    plantillas_aplicables = [tpl for tpl in db.query(PlantillaFormato).all() if tpl.roles_aplica and part.rol in tpl.roles_aplica]
+                    plantillas_legacy = [tpl for tpl in db.query(PlantillaFormato).all() if tpl.roles_aplica and part.rol in tpl.roles_aplica]
+                    plantillas_aplicables = aggregate_templates(plantillas_legacy, part.perfiles)
 
                     if doc_exp: st.info(f"Estatus: **{doc_exp.estatus}**")
                     else: st.warning("Estatus: **No generado**")
@@ -531,12 +646,13 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                         if st.button(
                             "Volver a generar paquete..." if doc_exp else "Generar Paquete PDF Unificado",
                             key=f"btn_gen_{part.id}",
-                            disabled=es_solo_lectura or not confirmar_regeneracion,
-                        ):
+                            disabled=es_solo_lectura or not confirmar_regeneracion or bool(pendientes_ev),
+                        ) and not pendientes_ev and not es_solo_lectura and confirmar_regeneracion:
                             if supabase_client is None:
                                 st.error("Supabase Storage no está configurado; no se puede generar el paquete.")
                             else:
-                                context = {"nombre": part.persona.razon_social_nombre, "rfc": part.persona.rfc or "", **datos_actuales}
+                                context = render_values(campos_gate, datos_guardados_gate)
+                                context.update(nombre=part.persona.razon_social_nombre, rfc=part.persona.rfc or "")
                                 with st.spinner("Compilando documentos y convirtiendo a PDF... Esto puede tomar unos segundos."):
                                     lista_pdfs, errores_procesamiento = procesar_plantillas_a_pdf(
                                         plantillas_aplicables,
