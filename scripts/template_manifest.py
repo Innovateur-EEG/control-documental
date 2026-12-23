@@ -337,6 +337,15 @@ def prepare_seed_candidates(data, approved_keys):
                     or not isinstance(config.get("section"), str) or not config["section"].strip()
                     or config.get("visible_if") is not None or config.get("options_map") is not None):
                 reasons.append("requires_config_or_dependency_review")
+            if (any(config.get(k) is not None for k in
+                    ("default", "placeholder", "max_chars", "min_value", "max_value", "step"))
+                    or ("order" in config and (type(config["order"]) is not int or config["order"] < 0))
+                    or ("help" in config and not isinstance(config["help"], str))
+                    or any(not isinstance(v, (str, int, float)) or isinstance(v, bool)
+                           for v in record["opciones_json"])
+                    or (record["tipo_input"] in {"Opciones", "Selección única", "Selección múltiple"}
+                        and not record["opciones_json"])):
+                reasons.append("requires_widget_or_options_review")
         row = dict(llave_jinja=key, status="held" if reasons else "candidate",
                    reasons=reasons, proposed_action=proposal)
         if not reasons:
