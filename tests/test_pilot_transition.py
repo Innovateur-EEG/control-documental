@@ -166,6 +166,32 @@ with Session(st.session_state.test_engine) as db:
         assert not [e.value for e in at.error if "pendiente" not in e.value]
         return {item.label for item in at.text_input}
 
+    live = AppTest.from_string(script)
+    live.session_state["test_engine"] = engine
+    live.run(timeout=20)
+
+    def rerun():
+        # AppTest 1.32 serializes formatted labels rather than raw IDs.
+        for selector in live.selectbox:
+            selector.select_index(0)
+        live.multiselect[0].set_value([live.multiselect[0].options[0]])
+        live.run(timeout=20)
+        assert not live.exception
+
+    assert live.text_input[0].disabled
+    live.checkbox(key="unlock_field_1_1_1_0_False").check()
+    rerun()
+    assert not live.text_input[0].disabled
+    live.text_input[0].input("on")
+    rerun()
+    assert "detail" in [x.label for x in live.text_input]
+    live.text_input[0].input("off")
+    rerun()
+    assert "detail" not in [x.label for x in live.text_input]
+    live.checkbox(key="unlock_field_1_1_1_0_False").uncheck()
+    rerun()
+    assert live.text_input[0].disabled
+
     assert "detail" not in exercise("generate")
     assert "detail" in exercise(unlock=True, flag="on")
     assert "detail" not in exercise(unlock=True, flag="off")
@@ -174,6 +200,16 @@ with Session(st.session_state.test_engine) as db:
     assert not rendered
     assert not any(path.startswith("paquetes/") for path in objects)
     exercise("upload", date(2099, 1, 1))
+    with Session(engine) as db:
+        db.query(UsuarioPersonaGestor).one().nivel_permiso = "Solo Lectura"
+        db.commit()
+    exercise("generate")
+    exercise("upload", date(2098, 1, 1))
+    assert not rendered
+    assert len(objects) == 3  # template and two evidence versions
+    with Session(engine) as db:
+        db.query(UsuarioPersonaGestor).one().nivel_permiso = "Lectura y Escritura"
+        db.commit()
     exercise("generate")
     assert rendered == ["off / omitted"]
     with Session(engine) as db:

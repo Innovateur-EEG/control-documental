@@ -74,3 +74,29 @@ compartido antes de validar esquema, permisos, identidad, diff y reversión.
 - [128 pruebas](https://github.com/Innovateur-EEG/control-documental/actions/runs/51445511021) con persistencia aislada y protección de precarga.
 - [130 pruebas](https://github.com/Innovateur-EEG/control-documental/actions/runs/51445766229) con reglas y vista previa.
 - [133 pruebas](https://github.com/Innovateur-EEG/control-documental/actions/runs/51445916189) con tres recorridos Streamlit del Gestor y SQLite.
+
+## Ensayo de transición y generación
+
+[CI con 137 pruebas](https://github.com/Innovateur-EEG/control-documental/actions/runs/51446844203).
+Repetir con `python -m pytest -q tests/test_pilot_transition.py`.
+Se construye SQLite en memoria sin las cuatro tablas nuevas y sin las
+columnas nombre de usuarios ni las dos configuraciones JSON. Se conservan
+todos los valores de las columnas originales, incluido un firmado ficticio,
+y se comprueban las referencias. La segunda ejecución de migrate_schema
+no propone cambios. Una copia previa se restaura en otra base desechable.
+No hay downgrade de datos capturados después de la migración.
+
+| Comparación sintética repetida | Resultado |
+| --- | --- |
+| Proyecto A, usuario existente, formato QA | 3 reusos |
+| Proyecto B | 1 alta propuesta |
+| Persona sin RFC | 1 conflicto |
+| Participación con proyecto ajeno al conjunto | 1 FK sin resolver |
+
+El Gestor recibe una plantilla DOCX generada en memoria. El render Jinja,
+la fusión PDF y las escrituras ORM son reales. Se sustituyen el almacenamiento,
+la entrada de archivo y fechas y LibreOffice. El PDF de prueba contiene una
+página vacía. Se comprueba el texto antes de convertir, la omisión de valores
+ocultos, el bloqueo de intentos de generación sin evidencia o con vencimiento,
+la renovación y ambas rutas de evidencia. No certifica presentación bancaria,
+compatibilidad PostgreSQL, políticas de acceso remoto ni entrega física.
