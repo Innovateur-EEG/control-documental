@@ -169,19 +169,20 @@ def write_reports(directory, payload):
 
 def credentials(role):
     prefix = "CD_UAT_" + role.upper()
-    email = os.environ.get(prefix + "_EMAIL") or input(role + " test email: ")
+    email = os.environ.get(prefix + "_EMAIL") or getpass.getpass(role + " test email: ")
     password = os.environ.get(prefix + "_PASSWORD") or getpass.getpass(role + " test password: ")
     if not email or not password:
         raise ValueError("Test credentials absent")
     return email, password
 
-def probe(page, text, role="heading"):
-    loc = page.get_by_role(role, name=text, exact=False)
+def probe(ui, text, role="heading"):
+    loc = ui.get_by_role(role, name=text, exact=False)
     loc.first.wait_for(state="visible")
 
 def cases_for_role(r, browser, args, counters, rows, nav):
     ctx = browser.new_context()
     page = ctx.new_page()
+    ui = page.main_frame
     def console(msg):
         if msg.type == "error":
             counters["console_error"] += 1
@@ -216,9 +217,9 @@ def cases_for_role(r, browser, args, counters, rows, nav):
         status, observed = "pass", "Expected UI observed"
         try:
             action()
-            if page.get_by_text("Error crítico en el sistema", exact=False).first.is_visible():
+            if ui.get_by_text("Error crítico en el sistema", exact=False).first.is_visible():
                 raise AssertionError("critical error")
-            if page.locator('[data-testid="stException"]').count():
+            if ui.locator('[data-testid="stException"]').count():
                 raise AssertionError("exception widget")
         except Exception as exc:
             status, observed = ("fail" if isinstance(exc, AssertionError) else "error"), type(exc).__name__
@@ -227,10 +228,21 @@ def cases_for_role(r, browser, args, counters, rows, nav):
         return status == "pass"
     try:
         def open_login():
+            nonlocal ui
             page.goto(args.url, wait_until="domcontentloaded")
             if origin(page.url.split("?")[0].split("#")[0]) != origin(args.url):
                 raise ValueError("Cross-origin redirect")
-            page.get_by_role("button", name="Ingresar", exact=True).wait_for()
+            deadline = time.monotonic() + args.timeout
+            while time.monotonic() < deadline:
+                for f in page.frames:
+                    try:
+                        if origin(f.url.split("?")[0].split("#")[0]) == origin(args.url) and f.get_by_role("button", name="Ingresar", exact=True).is_visible():
+                            ui = f
+                            return
+                    except Exception:
+                        pass
+                page.wait_for_timeout(250)
+            raise TimeoutError("same-origin login frame unavailable")
         if not measure("U01", "login_form", "cold_context", "Login form visible", open_login):
             return
         data = page.evaluate("""() => {const n = performance.getEntriesByType('navigation')[0]; return n ? {ttfb_ms:n.responseStart-n.startTime,dom_ms:n.domContentLoadedEventEnd-n.startTime,load_ms:n.loadEventEnd-n.startTime}:{};}""")
@@ -238,42 +250,42 @@ def cases_for_role(r, browser, args, counters, rows, nav):
         # Auth only: never change password if the app requires it.
         email, pwd = credentials(r)
         def login():
-            page.get_by_text("Correo electrónico", exact=True).wait_for()
-            page.get_by_role("textbox").first.fill(email)
-            page.locator('input[type="password"]').fill(pwd)
-            page.get_by_role("button", name="Ingresar", exact=True).click()
-            page.get_by_role("button", name="Salir", exact=True).wait_for()
-            page.get_by_text("Rol: " + r, exact=False).first.wait_for()
+            ui.get_by_text("Correo electrónico", exact=True).wait_for()
+            ui.get_by_role("textbox").first.fill(email)
+            ui.locator('input[type="password"]').fill(pwd)
+            ui.get_by_role("button", name="Ingresar", exact=True).click()
+            ui.get_by_role("button", name="Salir", exact=True).wait_for()
+            ui.get_by_text("Rol: " + r, exact=False).first.wait_for()
         if not measure("U01", "login", "cold_context", "Authenticated expected role", login):
             return
         def role_assert():
             if r == "Gestor":
-                probe(page, "Mis Expedientes")
-                if page.get_by_role("tab", name="Configuración", exact=False).count():
+                probe(ui, "Mis Expedientes")
+                if ui.get_by_role("tab", name="Configuración", exact=False).count():
                     raise AssertionError("admin tab present")
             else:
-                page.get_by_role("tab", name="Configuración", exact=False).click()
-                probe(page, "Gestión de Proyectos")
-                has = page.get_by_role("tab", name="Variables y Evidencias", exact=False).count()
+                ui.get_by_role("tab", name="Configuración", exact=False).click()
+                probe(ui, "Gestión de Proyectos")
+                has = ui.get_by_role("tab", name="Variables y Evidencias", exact=False).count()
                 if bool(has) != (r == "SuperAdmin"):
                     raise AssertionError("role configuration")
-                page.get_by_role("tab", name="Estructura y Accesos", exact=False).click()
+                ui.get_by_role("tab", name="Estructura y Accesos", exact=False).click()
                 if r == "SuperAdmin":
-                    probe(page, "Directorio de Usuarios y Accesos")
-                elif page.get_by_role("heading", name="Directorio de Usuarios y Accesos", exact=False).count():
+                    probe(ui, "Directorio de Usuarios y Accesos")
+                elif ui.get_by_role("heading", name="Directorio de Usuarios y Accesos", exact=False).count():
                     raise AssertionError("unexpected user directory")
         measure("U02", "role_visibility", "interaction", "Expected role-specific navigation", role_assert)
         if r != "Gestor":
             for _ in range(args.samples):
                 def tab(name, heading):
-                    page.get_by_role("tab", name=name, exact=False).click()
-                    probe(page, heading)
+                    ui.get_by_role("tab", name=name, exact=False).click()
+                    probe(ui, heading)
                 measure("U17", "tab_tablero", "warm", "Tablero heading visible", lambda: tab("Tablero", "Tablero de Avance Documental"))
                 measure("U17", "tab_expedientes", "warm", "Expedientes heading visible", lambda: tab("Mis Expedientes", "Mis Expedientes"))
                 measure("U17", "tab_config", "warm", "Configuration tab and projects subtab visible",
-                        lambda: (page.get_by_role("tab", name="Configuración", exact=False).click(),
-                                 page.get_by_role("tab", name="Proyectos", exact=False).click(),
-                                 probe(page, "Gestión de Proyectos")))
+                        lambda: (ui.get_by_role("tab", name="Configuración", exact=False).click(),
+                                 ui.get_by_role("tab", name="Proyectos", exact=False).click(),
+                                 probe(ui, "Gestión de Proyectos")))
         else:
             rows.append(result("U17", r, "navigation", "warm", "Comparable navigation", "No admin tabs for this role", "skip"))
     finally:
@@ -301,7 +313,7 @@ def main():
     rows, nav = [], []
     counters = dict(console_error=0, page_error=0, request_failed=0, http_4xx=0, http_5xx=0, external_blocked=0)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=not a.headed)
+        browser = pw.chromium.launch(headless=not a.headed, channel=os.environ.get("CD_UAT_BROWSER_CHANNEL") or None)
         try:
             for role in a.roles:
                 try:
