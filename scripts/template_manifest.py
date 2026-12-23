@@ -298,6 +298,57 @@ def manifest(sources, dictionary, dictionary_hash):
                           "Issue 16: only nombre/rfc confirmed renderer seeds; other system fields remain unresolved",
                           "PerfilParticipacion not in baseline schema; profile_candidate is review metadata"])
 
+def prepare_seed_candidates(data, approved_keys):
+    """Export seed-shaped candidates, never authorize or perform database writes.
+
+    Only an explicitly selected independent legacy-Persona field can pass;
+    existing rows must be preserved on any later staging apply.
+    """
+    selected = set(approved_keys)
+    results = []
+    seen = set()
+    known_config = {"section", "order", "help", "required", "default", "visible_if",
+                    "options_map", "placeholder", "max_chars", "min_value", "max_value", "step"}
+    for item in data["suggestions"]:
+        key = item["llave_jinja"]
+        if key not in selected:
+            continue
+        seen.add(key)
+        reasons = []
+        proposal = item["proposal"]
+        record = item.get("desired") if proposal == "create" else item.get("current")
+        if proposal not in {"create", "reuse"} or item["classification"] != "capture":
+            reasons.append("not_independent_capture_create_or_reuse")
+        if item.get("scope") != "persona" or item.get("alias_of") is not None:
+            reasons.append("requires_scope_or_alias_decision")
+        if item.get("profiles") or item.get("profile_candidate") or item.get("relation_selector"):
+            reasons.append("requires_profile_or_relation_support")
+        if key in data.get("dictionary_issues", {}):
+            reasons.append("dictionary_issue")
+        if not field_valid(record, key) or set(record or {}) != FIELDS:
+            reasons.append("incomplete_seed_record")
+        else:
+            config = record["configuracion_json"]
+            if record["tipo_persona"] not in {"Ambas", "Fisica", "Moral"}:
+                reasons.append("unsupported_person_type")
+            if record["roles_aplica"] or record["regla_validacion"] not in (None, "", "ninguna"):
+                reasons.append("requires_role_or_validation_review")
+            if (set(config) - known_config or config.get("required") is not False
+                    or not isinstance(config.get("section"), str) or not config["section"].strip()
+                    or config.get("visible_if") is not None or config.get("options_map") is not None):
+                reasons.append("requires_config_or_dependency_review")
+        row = dict(llave_jinja=key, status="held" if reasons else "candidate",
+                   reasons=reasons, proposed_action=proposal)
+        if not reasons:
+            row["values"] = record
+        results.append(row)
+    for key in sorted(selected - seen):
+        results.append(dict(llave_jinja=key, status="held", reasons=["key_not_in_manifest"],
+                            proposed_action=None))
+    return dict(dry_run=True, writes_authorized=False, baseline_sha=data["baseline_sha"],
+                dictionary_sha256=data["dictionary_sha256"], entries=results,
+                warning="Candidates are offline snapshots. Verify live staging rows, identity and exact definitions before any insert. Never overwrite existing rows.")
+
 def excel_safe(value):
     value = "" if value is None else str(value)
     return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
@@ -305,6 +356,8 @@ def excel_safe(value):
 def write_manifest(output, data):
     output.mkdir(parents=True, exist_ok=False)
     (output/"manifest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    if "seed_candidates" in data:
+        (output/"seed-candidates.json").write_text(json.dumps(data["seed_candidates"], ensure_ascii=False, indent=2), encoding="utf-8")
     with (output/"fields.csv").open("w", encoding="utf-8-sig", newline="") as f:
         cols = ["llave_jinja", "classification", "proposal", "scope", "alias_of", "profile_candidate", "reason", "references"]
         writer = csv.DictWriter(f, fieldnames=cols)
@@ -323,6 +376,7 @@ def main():
     p.add_argument("--dictionary", type=Path, required=True, help="Explicit offline JSON/CSV dictionary")
     p.add_argument("--out", type=Path, required=True, help="New directory outside checkout")
     p.add_argument("--confirm-authorized-inputs", action="store_true", help="Confirm explicit input files are approved; no discovery")
+    p.add_argument("--seed-key", action="append", default=[], help="Explicitly reviewed key to export as a dry-run seed candidate; repeat for multiple keys")
     a = p.parse_args()
     if not a.confirm_authorized_inputs:
         p.error("Explicit approval of the input files is required")
@@ -336,6 +390,8 @@ def main():
         dictionary = dictionary_rows(raw, a.dictionary.suffix.lower())
         inputs = [(t.name, read_bounded(t), t.suffix.lower()) for t in a.template]
         data = manifest(inputs, dictionary, sha(raw))
+        if a.seed_key:
+            data["seed_candidates"] = prepare_seed_candidates(data, a.seed_key)
         write_manifest(a.out, data)
     except (ValueError, OSError, TemplateError, zipfile.BadZipFile) as exc:
         p.error(type(exc).__name__ + ": input or manifest invalid; inspect authorized files")
