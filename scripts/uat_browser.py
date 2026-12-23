@@ -21,7 +21,7 @@ MATRIX = [
   [
     "U02",
     "Roles y ámbitos",
-    "Tablero global previsto para Admin, configuración y directorio solo SuperAdmin, Gestor sin pestañas admin; filtro por proyecto requiere fixture",
+    "Tablero global previsto para Admin, configuración y directorio solo SuperAdmin, Usuario sin pestañas admin; filtro por proyecto requiere fixture",
     "partial"
   ],
   [
@@ -115,7 +115,7 @@ MATRIX = [
     "partial"
   ]
 ]
-ROLES = ("SuperAdmin", "Admin", "Gestor")
+ROLES = ("SuperAdmin", "Admin", "Usuario")
 BASE_MAIN = "2245f59146526d994234ce62a5aa8f5d6c7cb262"
 METRICS = ("ttfb_ms", "dom_ms", "load_ms")
 
@@ -259,7 +259,7 @@ def cases_for_role(r, browser, args, counters, rows, nav):
         if not measure("U01", "login", "cold_context", "Authenticated expected role", login):
             return
         def role_assert():
-            if r == "Gestor":
+            if r == "Usuario":
                 probe(ui, "Mis Expedientes")
                 if ui.get_by_role("tab", name="Configuración", exact=False).count():
                     raise AssertionError("admin tab present")
@@ -275,7 +275,7 @@ def cases_for_role(r, browser, args, counters, rows, nav):
                 elif ui.get_by_role("heading", name="Directorio de Usuarios y Accesos", exact=False).count():
                     raise AssertionError("unexpected user directory")
         measure("U02", "role_visibility", "interaction", "Expected role-specific navigation", role_assert)
-        if r != "Gestor":
+        if r != "Usuario":
             for _ in range(args.samples):
                 def tab(name, heading):
                     ui.get_by_role("tab", name=name, exact=False).click()
