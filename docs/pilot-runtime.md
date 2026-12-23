@@ -100,3 +100,78 @@ página vacía. Se comprueba el texto antes de convertir, la omisión de valores
 ocultos, el bloqueo de intentos de generación sin evidencia o con vencimiento,
 la renovación y ambas rutas de evidencia. No certifica presentación bancaria,
 compatibilidad PostgreSQL, políticas de acceso remoto ni entrega física.
+
+## Lista de salida del ensayo aislado
+
+[Último ensayo SQLite y Gestor](https://github.com/Innovateur-EEG/control-documental/actions/runs/51447074938)
+con 137 pruebas. En el entorno cloud inspeccionado faltan postgres, initdb,
+pg_ctl, psql y Storage local. Se identificó LibreOfficeDev 26.8 alpha mediante
+`soffice --version`, pero el código Linux invoca `libreoffice`, ausente.
+PostgreSQL, Storage real y conversión física quedan sin verificar.
+
+### PostgreSQL desechable
+
+- [ ] Usar una copia aislada del código sin archivos .env ni .secret heredados.
+  Confirmar que DATABASE_URL apunta exclusivamente al clúster local desechable
+  con acceso local y sin credenciales externas. Sin variables de Supabase.
+  No iniciar Streamlit antes de obtener el respaldo porque migra al arrancar.
+- [ ] En el clúster precargado con datos sintéticos del esquema anterior,
+  confirmar que psql y el ORM usan la misma base, usuario y esquema. Detener
+  el ensayo ante cualquier discrepancia. Ejemplo Bash con conexión local
+  sin contraseña en la URL, carpeta de trabajo nueva y vacía para salidas.
+
+```bash
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT current_database(), current_user, current_schema(), current_setting('search_path'), inet_server_addr()"
+pg_dump --format=custom --file=antes.dump "$DATABASE_URL"
+python scripts/migrate_db.py
+pg_dump --schema-only --file=primera.sql "$DATABASE_URL"
+python scripts/migrate_db.py
+pg_dump --schema-only --file=segunda.sql "$DATABASE_URL"
+python scripts/seed_db.py --dry-run > previa1.json
+python scripts/seed_db.py --dry-run > previa2.json
+diff -u previa1.json previa2.json
+```
+
+- [ ] Esperar actualización inicial y después `Database schema is already up to date.`
+  Comparar el DDL normalizando únicamente cabeceras y tokens aleatorios de pg_dump.
+  Verificar cuatro tablas nuevas sobre la referencia sin perfiles y tres
+  columnas nuevas si faltaban. Comparar filas y claves originales ordenadas
+  por PK, JSON semántico, relaciones, rutas de firmados y secuencias.
+  El dry run CLI solo cubre BASE_FIELDS. Para el resto usar preview_pilot
+  con los identificadores resueltos y revisar cada conflicto antes de cargar.
+- [ ] Probar el bloqueo de Persona con dos sesiones concurrentes y la misma
+  versión inicial. Una edición obsoleta debe rechazarse sin borrar la primera.
+  SQLite no acredita FOR UPDATE, search_path, permisos de esquema ni RLS.
+  Revisar acceso a capture_revisions con el rol efectivo de la aplicación.
+- [ ] Restaurar únicamente en otra base local vacía, comprobada y distinta,
+  con `pg_restore --exit-on-error --dbname="$RESTORE_URL" antes.dump`.
+  Comparar el esquema y los registros anteriores. No eliminar revisiones
+  posteriores ni usar una reversión destructiva.
+
+### Archivos, Storage y originales
+
+- [ ] Ejecutar `python -m pytest -q tests/test_pilot_transition.py tests/test_documentos.py tests/test_evidencias.py`
+  como control sintético. Para operación real aislada verificar primero el
+  ejecutable que usa el sistema operativo y el bucket privado expedientes
+  en un entorno local con credenciales exclusivamente desechables.
+- [ ] Con `streamlit run app/main.py`, probar lector, editor y usuario sin
+  asignación. Repetir ausencia, vencimiento, renovación y descarga con archivo
+  ficticio. Verificar rutas y bytes, PDF legible, permanencia del firmado,
+  y compensación del objeto nuevo ante fallo de persistencia. Una ruta en
+  la base no acredita que exista el objeto.
+- [ ] En Windows registrar SHA-256 con `Get-FileHash -Algorithm SHA256` antes
+  y después. Trabajar sobre copias separadas del original y de la variante
+  marcada. Registrar hoja/celda o párrafo, texto literal, marcador, ámbito,
+  perfil, rol, condición y fuente. Contrastar PF, apoderados/comité y PM
+  por separado con el diccionario revisado. Usar una salida nueva fuera de Git.
+
+```powershell
+python scripts/template_manifest.py --template "$Copia" --dictionary "$Diccionario" --out "$SalidaNueva" --confirm-authorized-inputs
+```
+
+- [ ] Cotejar rangos y umbral de cada importe, vínculo vigente y régimen,
+  estudios, ambas antigüedades y alias fiscales. Retener discrepancias sin
+  crear etiquetas. Comparar fórmulas, formatos, combinaciones, validaciones,
+  área de impresión, saltos y páginas del PDF contra el original. Exigir
+  ausencia de marcadores sin resolver y originales con hash idéntico.
+  Guardar binarios, manifiestos locales y respaldos fuera del repositorio.
