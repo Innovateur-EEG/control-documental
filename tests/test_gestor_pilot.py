@@ -43,7 +43,7 @@ with Session(engine) as db:
         st.session_state["unlock_field_1_1_2_0_False"] = True
     render_gestor(db, actor, st.container())
 """
-    at = AppTest.from_string(f"permission={permission!r}\nunlock={unlock}\nvalid={valid}\n"+script).run(timeout=20)
+    at = AppTest.from_string(f"permission={permission!r}\nunlock={unlock}\nvalid={valid!r}\n"+script).run(timeout=20)
     assert not at.exception
     disabled = {x.label:x.disabled for x in at.text_input}
     readonly = permission == "Solo Lectura"
