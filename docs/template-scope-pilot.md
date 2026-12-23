@@ -55,3 +55,12 @@ Decisiones no bloqueantes para este corte: mantener fuera las diez llaves de con
 ## Pruebas y puerta de siguiente fase
 
 Para el alcance offline ejecutar `python -B -m unittest discover -s tests -p "test_template*.py"`. UAT aún pendiente en app/BD/Storage descartables: login Gestor de lectura/edición/no asignado, captura PF/PM y relación con contraparte, cambios de rol/perfil, vista previa y diff sin persistencia, documento y evidencia reales solo sintéticos, bloqueo por requisito faltante/vencido y preservación de firmados. Decidir transición legacy antes de migrar. No autoriza alta, publicación, migración ni fusión.
+
+
+## Validaciones conceptuales de Emilio · 23 dic. 2026
+
+### V01 · Perfil transaccional — validado
+- Preservar los rangos y redacción exactamente como en el formulario bancario original, y aplicar solo a los roles indicados: fideicomitentes, comitentes y fideicomisarios. Los montos de aportaciones y decrementos son independientes; pedir monto adicional únicamente cuando se selecciona el rango superior (>3 millones) según formulario. Confirmar fronteras, moneda y unidad leyendo original, sin inventar.
+- Perfil transaccional y otros campos propensos a captura errónea deben poder llegar precargados con valores contextualizados por persona/participación/relación según ámbito; no usar un único default global cuando el dato dependa del proyecto o participación. No se exige módulo/vista administrativa distinta: usar configuración y captura preexistentes.
+- Política transversal de edición por campo, aplicada a campos precargados pertinentes: (1) solo lectura, bloqueo efectivo por permisos/servidor; (2) bloqueo visual/atenuado inicialmente, desbloqueo explícito por usuario autorizado, guardando modificación; (3) edición normal abierta. El usuario no puede ampliar su rol o permisos mediante desbloqueo visual. No sobrescribir datos existentes al precargar; conservar fuente e historial de cambios y distinguir default de dato confirmado.
+- Antecedente [issue #15](https://github.com/Innovateur-EEG/control-documental/issues/15). `default` y permisos de solo lectura a nivel formulario existen; niveles por campo quedan por implementar/testear. No afirmar que están desplegados.
