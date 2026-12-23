@@ -45,12 +45,16 @@ def read_capture(db, part, fields):
     return result, revisions
 
 
-def save_capture(db, part, fields, submitted, actor, permission, unlocked, *, prefill=False):
+def save_capture(db, part, fields, submitted, actor, permission, unlocked, *, prefill=False, expected=None):
     from app.models.database import CaptureRevision
     from app.utils.dynamic_fields import field_is_visible
     if not permission or (prefill and actor.tipo_usuario != "SuperAdmin"):
         raise PermissionError("Sin permiso")
+    # Lock the legacy JSON owner before merging concurrent writes on PostgreSQL.
+    db.refresh(part.persona, attribute_names=["datos_json"], with_for_update=True)
     current, versions = read_capture(db, part, fields)
+    if expected is not None and expected != versions:
+        raise ValueError("El expediente cambió. Recargue antes de guardar.")
     allowed = {f.llave_jinja: f for f in fields}
     changes = []
     for key, value in submitted.items():
@@ -58,7 +62,7 @@ def save_capture(db, part, fields, submitted, actor, permission, unlocked, *, pr
         cfg = field.configuracion_json or {}
         scope, owner, _ = address(field, part)
         if prefill:
-            if key in current or not cfg.get("prefill") or value in (None, "", []):
+            if key in current or cfg.get("prefill") is not True or value in (None, "", []):
                 continue
         elif not editable(cfg, permission, key in unlocked):
             raise PermissionError(key)

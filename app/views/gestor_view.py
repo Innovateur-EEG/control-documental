@@ -115,7 +115,11 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                 ],
                 secciones_perfil_actuales,
             )
-            datos_guardados_gate, _ = read_capture(db, part, campos_gate)
+            try:
+                datos_guardados_gate, _ = read_capture(db, part, campos_gate)
+            except ValueError as exc:
+                st.error(f"Revise la configuración antes de generar: {exc}")
+                return
             campos_requeridos_pendientes = []
             for campo_gate in campos_gate:
                 config_gate = field_config(getattr(campo_gate, "configuracion_json", None))
@@ -220,7 +224,11 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                     [c for c in todos_campos if scope_applies(c.tipo_persona, part.persona.tipo) and (not c.roles_aplica or part.rol in c.roles_aplica)],
                     profile_sections([perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]),
                 )
-                datos_actuales, versions = read_capture(db, part, campos_aplicables)
+                try:
+                    datos_actuales, versions = read_capture(db, part, campos_aplicables)
+                except ValueError as exc:
+                    st.error(f"Configuración inválida: {exc}")
+                    return
                 unlocked = set()
                 prefilling = False
                 if not es_solo_lectura and user_actual.tipo_usuario == "SuperAdmin" and any(
@@ -449,7 +457,7 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                                 for k, v in nuevos_datos.items()
                             }
                             save_capture(db, part, campos_aplicables, valores_a_guardar, user_actual,
-                                         not es_solo_lectura, unlocked, prefill=prefilling)
+                                         not es_solo_lectura, unlocked, prefill=prefilling, expected=versions)
                             part.perfiles = [perfil for perfil in perfiles_disponibles if perfil.id in perfiles_seleccionados_ids]
 
 
