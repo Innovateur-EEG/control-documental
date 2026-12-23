@@ -23,7 +23,7 @@ $env:CD_UAT_ALLOWED_TARGET=$env:CD_UAT_URL
 $report=Join-Path $env:TEMP ('cd-uat-'+[guid]::NewGuid().ToString('N'))
 python -B -m scripts.uat_browser --confirm-test-target --target-sha 2245f59146526d994234ce62a5aa8f5d6c7cb262 --roles SuperAdmin --samples 5 --headed --out $report
 ```
-Role credentials are requested interactively (password masked). Optionally provide `CD_UAT_SUPERADMIN_EMAIL`, `CD_UAT_SUPERADMIN_PASSWORD` and equivalents `ADMIN`, `GESTOR` as env vars, never in command history or files. Test accounts must already exist and not require password change. Never commit logs; report output must be outside checkout. Add roles in the command only when their synthetic credentials are verified. Exit 1 if any actual automated step errors; skips aren't a pass. If the screen requires temporary password reset, stop and provision an approved synthetic account separately.
+Role credentials are requested interactively (password masked). Optionally provide `CD_UAT_SUPERADMIN_EMAIL`, `CD_UAT_SUPERADMIN_PASSWORD` and equivalents `ADMIN`, `USUARIO` as env vars, never in command history or files. Test accounts must already exist and not require password change. Never commit logs; report output must be outside checkout. Add roles in the command only when their synthetic credentials are verified. Deployed main global roles are SuperAdmin, Admin and Usuario; Gestor denotes a view, and Revisor is not a global role. Project profile coverage is distinct. Exit 1 if any actual automated step errors; skips aren't a pass. If the screen requires temporary password reset, stop and provision an approved synthetic account separately.
 
 ## Hosted Streamlit and existing browser
 On Windows with existing Microsoft Edge, set `$env:CD_UAT_BROWSER_CHANNEL = 'msedge'` before running. No separate Chromium download is required. The isolated pilot used Playwright 1.60.0. Both credential prompts are masked. The login selector searches only same-origin frames; verify that the hosted app frame is on the confirmed test origin. On Streamlit Community Cloud, if the outer hosting shell is slow or the frame is not ready, the operator may use its verified direct embedded app URL (same origin, observed path `/~/+/`) while keeping the confirmed target origin in `CD_UAT_ALLOWED_TARGET`. This exercises the real app, excluding shell loading overhead; record which URL shape was used. Do not use unverified iframe URLs.
@@ -33,7 +33,7 @@ On Windows with existing Microsoft Edge, set `$env:CD_UAT_BROWSER_CHANNEL = 'mse
 | ID | Scope | Expected | Automation coverage |
 |---|---|---|---|
 | U01 | Acceso, arranque frío/caliente | Login listo, rol correcto, sin excepción visible; repetir navegación | auto |
-| U02 | Roles y ámbitos | Tablero global previsto para Admin, configuración y directorio solo SuperAdmin, Gestor sin pestañas admin; filtro por proyecto requiere fixture | partial |
+| U02 | Roles y ámbitos | Tablero global previsto para Admin, configuración y directorio solo SuperAdmin, Usuario sin pestañas admin; filtro por proyecto requiere fixture | partial |
 | U03 | Asignaciones y descendientes | Comparar IDs sintéticos esperados; estado vacío si no hay asignaciones | manual |
 | U04 | Solo lectura | Controles edición desactivados; backend rechaza intento con fixture aislada | manual |
 | U05 | Perfiles superpuestos | Resolver reglas de perfil y campos sin duplicación | feature-only |
