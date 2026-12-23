@@ -221,7 +221,7 @@ def cases_for_role(r, browser, args, counters, rows, nav):
             if page.locator('[data-testid="stException"]').count():
                 raise AssertionError("exception widget")
         except Exception as exc:
-            status, observed = "error", type(exc).__name__
+            status, observed = ("fail" if isinstance(exc, AssertionError) else "error"), type(exc).__name__
         rows.append(result(case, r, step, mode, expected, observed, status,
                            round((time.perf_counter()-t)*1000, 1)))
         return status == "pass"
@@ -294,6 +294,9 @@ def main():
     validate_target(a.url, a.allowed_target, a.confirm_test_target)
     if a.out.exists():
         p.error("Report directory already exists")
+    checkout = Path(__file__).resolve().parent.parent
+    if a.out.resolve().is_relative_to(checkout):
+        p.error("Report directory must be outside the checkout")
     from playwright.sync_api import sync_playwright
     rows, nav = [], []
     counters = dict(console_error=0, page_error=0, request_failed=0, http_4xx=0, http_5xx=0, external_blocked=0)
@@ -323,8 +326,8 @@ def main():
                                 "No server CPU/RAM, query counts, fixture writes or app performance instrumentation",
                                 "Cold context is not proof of cold server; warm tab switches are not server round trips"])
     write_reports(a.out, payload)
-    print("Report saved; counts:", {s: sum(r["status"]==s for r in rows) for s in ("pass","skip","error")})
-    return 1 if any(r["status"]=="error" for r in rows) else 0
+    print("Report saved; counts:", {s: sum(r["status"]==s for r in rows) for s in ("pass","fail","skip","error")})
+    return 1 if any(r["status"] in ("error", "fail") for r in rows) else 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
