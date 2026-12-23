@@ -5,6 +5,8 @@ from datetime import date, timedelta
 
 def address(field, part):
     cfg = field.configuracion_json or {}
+    if hasattr(field, "tipo_input"):
+        validate_pilot_field(field.llave_jinja, field.tipo_input, field.tipo_persona, cfg, field.roles_aplica)
     scope = cfg.get("scope", "persona")
     owners = {"persona": part.persona_id, "participacion": part.id,
               "proyecto": part.proyecto_id, "documento": part.id}
@@ -119,3 +121,42 @@ def evidence_problem(config, doc, today):
     except (ValueError, TypeError, AttributeError, OverflowError):
         return "vigencia indeterminada"
     return "vencida" if end and end < today else None
+
+
+def validate_pilot_field(key, kind, entity, cfg, roles):
+    fiscal = {"regfis_pf": "Fisica", "regfis_pm": "Moral"}
+    if key.lower() in fiscal:
+        if entity != fiscal[key.lower()] or (cfg.get("visible_if") or {}).get("field") == "persona":
+            raise ValueError("Aplicar el tipo fiscal directamente, sin controlador persona")
+    if key in ("transaccional_aportaciones_mensual", "transaccional_decrementos_mensual"):
+        rule = cfg.get("visible_if") or {}
+        names = roles.split(",") if isinstance(roles, str) else roles
+        families = ("fideicomitente", "comitente", "fideicomisario")
+        if not names or any(not any(role.strip().lower() == f or role.strip().lower().startswith(f+" ")
+                                    for f in families) for role in names):
+            raise ValueError("Roles transaccionales sin correspondencia")
+        if (cfg.get("scope") != "participacion" or not roles or not cfg.get("required")
+                or rule.get("field") in (None, "", "hiden") or not isinstance(rule.get("equals"), str)
+                or not rule["equals"].strip()):
+            raise ValueError("Falta ámbito, roles o rango superior confirmado")
+    if key in ("grado_estudios", "empresa_antiguedad", "antiguedad_empresa", "antiguedad_particular"):
+        if kind != "Texto":
+            raise ValueError("Se requiere texto libre")
+    if key in ("conyuge", "nombre_conyuge", "estado_civil_regimen") and not cfg.get("visible_if"):
+        raise ValueError("Falta condición de vínculo aplicable al formulario")
+
+
+def render_values(fields, values):
+    from app.utils.dynamic_fields import field_is_visible
+    result = {}
+    for field in fields:
+        key = field.llave_jinja
+        if key not in values or not field_is_visible(field.configuracion_json or {}, values):
+            continue
+        result[key] = values[key]
+        alias = {"regfis_pf": "regFis_pf", "regfis_pm": "regFis_pm"}.get(key)
+        if alias:
+            if alias in values:
+                raise ValueError("Alias fiscal ambiguo")
+            result[alias] = values[key]
+    return result

@@ -67,3 +67,38 @@ class TestPolicy(unittest.TestCase):
             db.commit()
             self.assertEqual(read_capture(db, a, [f]), ({"x": "updated"}, {"x": 2}))
             self.assertEqual(db.query(CaptureRevision).filter_by(version=2).one().previous, "first")
+
+    def test_bank_conditions_and_generation(self):
+        from app.utils.capture_policy import render_values, validate_pilot_field
+        fields = [Row(llave_jinja="regfis_pf", configuracion_json={}),
+                  Row(llave_jinja="conyuge", configuracion_json={
+                      "visible_if": {"field": "estado_civil", "equals": ["Casado", "Unión libre"]}})]
+        for state in ("Viudo", "Divorciado", "Casado", "Unión libre"):
+            ctx = render_values(fields, {"regfis_pf": "demo", "conyuge": "QA", "estado_civil": state})
+            self.assertEqual(ctx["regFis_pf"], "demo")
+            self.assertEqual("conyuge" in ctx, state in ("Casado", "Unión libre"))
+        for key in ("transaccional_aportaciones_mensual", "transaccional_decrementos_mensual"):
+            cfg = {"scope": "participacion", "required": True,
+                   "visible_if": {"field": key+"_fixture", "equals": "Superior QA"}}
+            validate_pilot_field(key, "Texto", "Fisica", cfg, ["Comitente"])
+            with self.assertRaises(ValueError):
+                validate_pilot_field(key, "Texto", "Fisica", cfg, ["Apoderado"])
+            self.assertEqual(render_values([Row(llave_jinja=key, configuracion_json=cfg)],
+                                           {key: "hidden"}), {})
+
+    def test_preview_no_writes(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from app.models.database import Base, Proyecto
+        from scripts.seed_db import preview_pilot
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            rows = {"proyectos": [{"nombre": "A"}], "usuarios": [{"email": "qa@example.invalid"}]}
+            self.assertEqual([r["action"] for r in preview_pilot(db, rows)], ["create", "conflict"])
+            self.assertEqual(db.query(Proyecto).count(), 0)
+            db.add(Proyecto(nombre="A"))
+            db.commit()
+            self.assertEqual(preview_pilot(db, rows)[0]["action"], "reuse")
+            rows["proyectos"] *= 2
+            self.assertEqual([r["action"] for r in preview_pilot(db, rows)], ["conflict"]*3)

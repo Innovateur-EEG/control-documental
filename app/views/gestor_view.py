@@ -15,7 +15,7 @@ from app.utils.perfiles import aggregate_templates, filter_fields_by_sections, p
 from app.utils.entity_types import normalize_person_type, scope_applies
 from uuid import uuid4
 from app.utils.capture_policy import (
-    editable, read_capture, save_capture, expiration, evidence_problem,
+    editable, render_values, read_capture, save_capture, expiration, evidence_problem,
 )
 
 def limpiar_nombre_archivo(nombre: str) -> str:
@@ -642,9 +642,7 @@ def render_gestor(db, user_actual, tab_expedientes, allowed_project_ids=None):
                             if supabase_client is None:
                                 st.error("Supabase Storage no está configurado; no se puede generar el paquete.")
                             else:
-                                context = {k: datos_guardados_gate[k] for k in datos_guardados_gate
-                                           if field_is_visible(next(f.configuracion_json or {} for f in campos_gate
-                                                                    if f.llave_jinja == k), datos_guardados_gate)}
+                                context = render_values(campos_gate, datos_guardados_gate)
                                 context.update(nombre=part.persona.razon_social_nombre, rfc=part.persona.rfc or "")
                                 with st.spinner("Compilando documentos y convirtiendo a PDF... Esto puede tomar unos segundos."):
                                     lista_pdfs, errores_procesamiento = procesar_plantillas_a_pdf(

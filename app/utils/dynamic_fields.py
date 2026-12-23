@@ -86,6 +86,8 @@ def field_is_visible(config: dict, values: dict) -> bool:
         raise ValueError("'visible_if' must contain 'field' and 'equals'.")
     actual = values.get(str(condition["field"]))
     expected = condition["equals"]
+    if isinstance(expected, list):
+        return actual in expected if actual is not None else False
     return expected in actual if isinstance(actual, list) else actual == expected
 
 
@@ -123,6 +125,14 @@ def merge_capture_values(existing: dict, submitted: dict) -> dict:
 
 def validate_field_config(field_type: str, config: dict) -> None:
     """Validate the type-specific widget options before an administrator saves them."""
+    if config.get("edit_mode", "normal") not in ("normal", "visual", "locked"):
+        raise ValueError("edit_mode inválido")
+    if type(config.get("prefill", False)) is not bool:
+        raise ValueError("prefill debe ser booleano")
+    if config.get("scope", "persona") not in ("persona", "participacion", "relacion", "documento", "proyecto"):
+        raise ValueError("scope inválido")
+    if config.get("scope") == "relacion" and not config.get("relation_selector"):
+        raise ValueError("Falta relation_selector")
     if field_type not in SUPPORTED_FIELD_TYPES:
         raise ValueError(f"Unsupported field type: {field_type!r}.")
     if field_type == "Texto":

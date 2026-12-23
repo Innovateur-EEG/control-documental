@@ -1,3 +1,14 @@
+import csv
+import io
+from app.utils.capture_policy import validate_pilot_field
+
+
+def _options_csv(options):
+    buffer = io.StringIO()
+    csv.writer(buffer).writerow(options or [])
+    return buffer.getvalue().rstrip("\r\n")
+
+
 import streamlit as st
 import json
 import pandas as pd
@@ -1130,7 +1141,7 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                         "Nombre": c.nombre_mostrar,
                         "Variable Jinja": c.llave_jinja,
                         "Tipo": c.tipo_input,
-                        "Opciones (coma)": ", ".join(c.opciones_json or []),
+                        "Opciones (coma)": _options_csv(c.opciones_json),
                         "Tipo persona": c.tipo_persona,
                         "Roles (coma)": ", ".join(c.roles_aplica or []),
                         "Validación": c.regla_validacion or "ninguna",
@@ -1177,7 +1188,7 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                         cambios = []
                         for numero_fila, row in enumerate(rows, start=1):
                             nombre = str(row.get("Nombre") or "").strip()
-                            llave = str(row.get("Variable Jinja") or "").strip().lower().replace(" ", "_")
+                            llave = str(row.get("Variable Jinja") or "").strip().replace(" ", "_")
                             tipo = str(row.get("Tipo") or "").strip()
                             tipo_persona = str(row.get("Tipo persona") or "").strip()
                             try:
@@ -1213,6 +1224,8 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                                 raise ValueError(f"Fila {numero_fila}: Configuración JSON debe ser un objeto.")
                             try:
                                 validate_field_config(tipo, config_json)
+                                validate_pilot_field(llave, tipo, tipo_persona, config_json, roles_txt)
+                                parsed_options = next(csv.reader([opciones_txt], skipinitialspace=True, strict=True), [])
                             except ValueError as exc:
                                 raise ValueError(
                                     f"Fila {numero_fila}: Configuración de campo inválida ({exc})."
@@ -1226,7 +1239,7 @@ def render_admin(db, user_actual, is_super, tab_tablero, tab_config, mis_proyect
                                 "nombre": nombre,
                                 "llave": llave,
                                 "tipo": tipo,
-                                "opciones": [v.strip() for v in opciones_txt.split(",") if v.strip()],
+                                "opciones": [v for v in parsed_options if v.strip()],
                                 "tipo_persona": tipo_persona,
                                 "roles": [v.strip() for v in roles_txt.split(",") if v.strip()],
                                 "regla": regla,
