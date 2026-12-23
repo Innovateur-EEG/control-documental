@@ -74,3 +74,8 @@ Para el alcance offline ejecutar `python -B -m unittest discover -s tests -p "te
 
 ### V03 · Grado máximo de estudios — validado
 - Conservar `grado_estudios` como campo abierto de texto libre, tal como KYC PF A25 y WIP v1; el participante puede introducir su respuesta. No crear catálogo de grados ni imponer obligatoriedad sin indicación del formato bancario. Reutilizar la clave existente, ubicar en sección de datos correspondientes al original, verificar render.
+
+### V04 · Antigüedades — concepto validado, verificación de fuentes pendiente
+- Dos conceptos confirmados por Emilio: tiempo de residencia en domicilio particular/actual y tiempo de desempeño laboral en un puesto o empresa. Campos abiertos de texto libre (p. ej., años y meses escritos por participante), sin imponer unidad ni crear dos componentes numéricos, porque sólo se utiliza para impresión del formulario.
+- Conciliar posibles alias/duplicaciones `empresa_antiguedad`/`antiguedad_empresa` y `antiguedad_particular` con las claves existentes, preservando ámbito contextual pertinente, sin crear nuevas llaves si se puede reutilizar una. Verificar sección y etiqueta literal de todos los originales del banco al volver la PC; no activar un campo que no aparezca en el formato concreto ni inventar otras antigüedades.
+- Usuario no requiere otra decisión conceptual salvo que el cotejo real revele excepción. Las cuatro validaciones V01–V04 quedan respondidas; corresponde al trabajo técnico completar marcadores, aplicar condiciones, confirmar fuente/clave y superar dry-run, carga controlada y UAT. No declarar 71/71 ni paquete completo hasta verificarlo. No sobrescribir originales.
