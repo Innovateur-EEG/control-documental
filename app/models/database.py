@@ -15,6 +15,18 @@ Base = declarative_base()
 # ==========================================
 # TABLAS DE RELACIÓN Y ASOCIACIÓN
 # ==========================================
+participacion_perfil = Table(
+    'participacion_perfil', Base.metadata,
+    Column('participacion_id', Integer, ForeignKey('participaciones.id'), primary_key=True),
+    Column('perfil_id', Integer, ForeignKey('perfiles_participacion.id'), primary_key=True)
+)
+
+perfil_plantilla_formato = Table(
+    'perfil_plantilla_formato', Base.metadata,
+    Column('perfil_id', Integer, ForeignKey('perfiles_participacion.id'), primary_key=True),
+    Column('plantilla_id', Integer, ForeignKey('plantillas_formato.id'), primary_key=True)
+)
+
 usuario_proyecto_admin = Table(
     'usuario_proyecto_admin', Base.metadata,
     Column('usuario_id', Integer, ForeignKey('usuarios.id'), primary_key=True),
@@ -96,6 +108,7 @@ class Participacion(Base):
     proyecto = relationship("Proyecto", back_populates="participaciones")
     persona = relationship("Persona", back_populates="participaciones")
     documentos = relationship("DocumentoExpediente", back_populates="participacion")
+    perfiles = relationship("PerfilParticipacion", secondary=participacion_perfil, back_populates="participaciones")
     
     hijos = relationship("JerarquiaParticipacion", foreign_keys='JerarquiaParticipacion.padre_id', back_populates="padre")
     padres = relationship("JerarquiaParticipacion", foreign_keys='JerarquiaParticipacion.hijo_id', back_populates="hijo")
@@ -136,6 +149,17 @@ class PlantillaFormato(Base):
     rubricar_todas = Column(String, default="✅ Sí")
     firmas_json = Column(JSON, default=list) 
     ruta_plantilla_word = Column(String, nullable=True)
+    perfiles = relationship("PerfilParticipacion", secondary=perfil_plantilla_formato, back_populates="plantillas")
+
+class PerfilParticipacion(Base):
+    __tablename__ = 'perfiles_participacion'
+    id = Column(Integer, primary_key=True)
+    nombre = Column(String, nullable=False, unique=True)
+    secciones_json = Column(JSON, nullable=False, default=list)
+
+    participaciones = relationship("Participacion", secondary=participacion_perfil, back_populates="perfiles")
+    plantillas = relationship("PlantillaFormato", secondary=perfil_plantilla_formato, back_populates="perfiles")
+
 
 class ConfiguracionCampos(Base):
     __tablename__ = 'configuracion_campos'
